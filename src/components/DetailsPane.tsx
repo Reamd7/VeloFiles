@@ -7,6 +7,7 @@ import {
   formatBytes,
   formatDate,
   isPreviewableImage,
+  isSvgEntry,
   kindLabel,
   pathToFileUrl,
 } from "../format";
@@ -98,7 +99,21 @@ export function DetailsPane() {
     async (path) => FilePreview.thumbnailUrl(path),
   );
 
-  const archiveImageUrl = resource(
+  const svgPreview = resource(
+    () => {
+      const entry = primarySelectedEntry();
+      if (!entry || entry.isDir || isArchiveView(entry.path) || !isSvgEntry(entry)) {
+        return undefined;
+      }
+      return `${entry.path}\0${entry.modifiedMs}\0${entry.size}`;
+    },
+    async (key) => {
+      const path = key.split("\0")[0] ?? "";
+      return FilePreview.renderSvg(path, 512);
+    },
+  );
+
+  const archiveImageRes = resource(
     () => {
       const entry = primarySelectedEntry();
       if (!entry || entry.isDir || !isArchiveView(entry.path) || !isPreviewableImage(entry)) {
@@ -116,7 +131,11 @@ export function DetailsPane() {
         1024,
         getArchivePassword(req.archivePath),
       );
-      return res.fileUrl;
+      return {
+        fileUrl: res.fileUrl,
+        width: res.svgWidth,
+        height: res.svgHeight,
+      };
     },
   );
 
@@ -142,13 +161,34 @@ export function DetailsPane() {
 
   const previewImageSrc = (entry: FileEntry) => {
     if (isArchiveView(entry.path)) {
-      return isPreviewableImage(entry) ? (archiveImageUrl() ?? "") : "";
+      return isPreviewableImage(entry) ? (archiveImageRes()?.fileUrl ?? "") : "";
+    }
+    if (isSvgEntry(entry)) {
+      return svgPreview()?.imageUrl ?? "";
     }
     if (isPreviewableImage(entry)) return pathToFileUrl(entry.path);
     if (!entry.isDir && entry.extension.toLowerCase() === "3mf") {
       return embeddedThumb() ?? "";
     }
     return "";
+  };
+
+  const previewDimensions = (entry: FileEntry): { width: number; height: number } | undefined => {
+    if (isSvgEntry(entry)) {
+      if (isArchiveView(entry.path)) {
+        const res = archiveImageRes();
+        if (res && res.width > 0 && res.height > 0) {
+          return { width: res.width, height: res.height };
+        }
+        return undefined;
+      }
+      const res = svgPreview();
+      if (res && res.width > 0 && res.height > 0) {
+        return { width: res.width, height: res.height };
+      }
+      return undefined;
+    }
+    return imageMeta()[entry.path];
   };
 
   const folderCount = () => rawEntries().filter((e) => e.isDir).length;
@@ -206,11 +246,14 @@ export function DetailsPane() {
                     >
                       <View
                         testID="details-image-preview"
-                        class="h-44 w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-background p-2"
+                        class={`h-44 w-full items-center justify-center overflow-hidden rounded-lg border border-border p-2 ${
+                          isSvgEntry(entry()) ? "bg-white" : "bg-background"
+                        }`}
                       >
                         <Image
                           src={previewImageSrc(entry())}
                           onLoad={({ size }) => {
+                            if (isSvgEntry(entry())) return;
                             const p = entry().path;
                             if (size.width > 0 && size.height > 0) {
                               imageMeta.update((m) => ({ ...m, [p]: size }));
@@ -326,7 +369,7 @@ export function DetailsPane() {
                     </>
                   )}
                 </If>
-                <If when={imageMeta()[entry().path]}>
+                <If when={previewDimensions(entry())}>
                   {(dims) => (
                     <PropertyRow
                       label={t("detailsPane.dimensions")}

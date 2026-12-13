@@ -7,6 +7,8 @@ use crate::model3d::Model3dPreview;
 pub enum PreviewMode {
     /// Previewable raster image (png, jpg, jpeg, gif, webp, bmp, ico).
     Image,
+    /// Rendered SVG vector image with XML source fallback/toggle.
+    Svg,
     /// Native video playback preview (.mp4, .mkv, .mov, .avi, .webm, .wmv, .m4v).
     Video,
     /// Native audio playback preview (.mp3, .wav, .flac, .aac, .m4a, .ogg, .opus, .wma).
@@ -72,8 +74,12 @@ pub struct FilePreviewResult {
     pub line_count: u32,
     /// Language hint for `Code` / `Markdown` (e.g. `"rust"`, `"typescript"`, `"json"`), empty otherwise.
     pub language: String,
-    /// Local `file://` URL for `Image` or `Pdf` (page 1) mode (empty otherwise).
+    /// Local `file://` URL for `Image`, `Svg`, or `Pdf` (page 1) mode (empty otherwise).
     pub file_url: String,
+    /// Intrinsic SVG canvas width for `Svg` mode (0 otherwise).
+    pub svg_width: u32,
+    /// Intrinsic SVG canvas height for `Svg` mode (0 otherwise).
+    pub svg_height: u32,
     /// Total page count for `Pdf` mode (0 otherwise).
     pub pdf_page_count: u32,
     /// Direct entry count for `Directory` mode (0 otherwise).

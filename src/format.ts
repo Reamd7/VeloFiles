@@ -202,6 +202,10 @@ export function isPreviewableImage(entry: FileEntry): boolean {
   return !entry.isDir && PREVIEWABLE_IMAGE_EXTS.has(entry.extension.toLowerCase());
 }
 
+export function isSvgEntry(entry: FileEntry): boolean {
+  return !entry.isDir && entry.extension.toLowerCase() === "svg";
+}
+
 export function pathToFileUrl(path: string): string {
   const normalized = path.replace(/\\/g, "/");
   const encoded = normalized

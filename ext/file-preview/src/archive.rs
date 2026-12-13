@@ -9,6 +9,7 @@ use flate2::read::GzDecoder;
 use zip::ZipArchive;
 
 use crate::inspect::{is_previewable_image_ext, language_for_ext, path_to_file_url};
+use crate::svg;
 use crate::table;
 use crate::types::{FilePreviewResult, PreviewMode, ThreeMfSummary};
 
@@ -316,6 +317,8 @@ pub fn inspect_archive_entry(
         line_count: 0,
         language: String::new(),
         file_url: String::new(),
+        svg_width: 0,
+        svg_height: 0,
         pdf_page_count: 0,
         child_count: 0,
         table: None,
@@ -349,6 +352,40 @@ pub fn inspect_archive_entry(
         let mut res = empty(PreviewMode::Image);
         res.file_url = path_to_file_url(&out_file.to_string_lossy());
         return Ok(res);
+    }
+
+    // SVG vector image inside archive
+    if ext == "svg" {
+        let full_bytes = if (total_bytes as usize) <= raw_bytes.len() {
+            raw_bytes.clone()
+        } else {
+            read_archive_entry_bytes(archive_path, entry_name, svg::MAX_SVG_BYTES, password)
+                .map(|(b, _, _)| b)
+                .unwrap_or_else(|_| raw_bytes.clone())
+        };
+        let cache_key = format!("archive:{}#{}", archive_path.to_string_lossy(), entry_name);
+        if let Ok(rendered) = svg::render_svg_bytes(&cache_key, &full_bytes, 1600) {
+            let truncated = (total_bytes as usize) > raw_bytes.len();
+            let content = if raw_bytes.contains(&0) {
+                String::new()
+            } else {
+                String::from_utf8_lossy(&raw_bytes).into_owned()
+            };
+            let line_count = if content.is_empty() {
+                0
+            } else {
+                content.lines().count() as u32
+            };
+            let mut res = empty(PreviewMode::Svg);
+            res.file_url = rendered.image_url;
+            res.svg_width = rendered.width;
+            res.svg_height = rendered.height;
+            res.content = content;
+            res.truncated = truncated;
+            res.line_count = line_count;
+            res.language = "xml".to_owned();
+            return Ok(res);
+        }
     }
 
     // Binary check
@@ -437,6 +474,8 @@ fn try_summarize_zip_model(
         line_count: total_lines,
         language: "xml".to_owned(),
         file_url: String::new(),
+        svg_width: 0,
+        svg_height: 0,
         pdf_page_count: 0,
         child_count: 0,
         table: None,

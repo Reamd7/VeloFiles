@@ -5,6 +5,7 @@ use std::path::Path;
 use crate::markdown;
 use crate::model3d;
 use crate::pdf;
+use crate::svg;
 use crate::table;
 use crate::types::{FilePreviewResult, PreviewMode, TextPreview};
 
@@ -129,6 +130,8 @@ fn empty_result(mode: PreviewMode, total_bytes: f64) -> FilePreviewResult {
         line_count: 0,
         language: String::new(),
         file_url: String::new(),
+        svg_width: 0,
+        svg_height: 0,
         pdf_page_count: 0,
         child_count: 0,
         table: None,
@@ -204,6 +207,26 @@ pub fn inspect(path: &str, max_bytes: u32) -> Result<FilePreviewResult, String> 
         let mut res = empty_result(PreviewMode::Image, total_bytes);
         res.file_url = path_to_file_url(path);
         return Ok(res);
+    }
+
+    // 1.5. SVG vector images (rasterize via resvg while keeping XML source for toggle/fallback)
+    if ext == "svg" {
+        if let Ok(rendered) = svg::render_svg_file(target, 1600) {
+            let text = read_text(path, max_bytes).ok();
+            let mut res = empty_result(PreviewMode::Svg, total_bytes);
+            res.file_url = rendered.image_url;
+            res.svg_width = rendered.width;
+            res.svg_height = rendered.height;
+            res.language = "xml".to_owned();
+            if let Some(t) = text {
+                if !t.is_binary {
+                    res.content = t.content;
+                    res.truncated = t.truncated;
+                    res.line_count = t.line_count;
+                }
+            }
+            return Ok(res);
+        }
     }
 
     // 1a. Native video & audio media

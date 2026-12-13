@@ -12,6 +12,7 @@ mod inspect;
 mod markdown;
 mod model3d;
 mod pdf;
+mod svg;
 mod table;
 mod types;
 
@@ -21,6 +22,7 @@ use nsh_core::prelude::*;
 
 pub use model3d::Model3dPreview;
 pub use pdf::PdfPageResult;
+pub use svg::SvgRenderResult;
 pub use types::{
     FilePreviewResult, PreviewMode, TablePreview, TextPreview, ThreeMfSummary,
 };
@@ -68,6 +70,20 @@ impl FilePreview {
     /// Returns `true` when `extension` is a raster image directly renderable by NSH `<Image>`.
     pub fn can_preview_image(extension: String) -> bool {
         inspect::is_previewable_image_ext(&extension)
+    }
+
+    /// Renders a local `.svg` file to a cached PNG image and returns its `file:///` URL and intrinsic dimensions.
+    pub async fn render_svg(path: String, max_edge: u32) -> Result<SvgRenderResult, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            blocking(move || svg::render_svg_file(Path::new(&path), max_edge))
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            svg::render_svg_file(Path::new(&path), max_edge)
+        }
     }
 
     /// Renders a specific zero-based page of a PDF file to a cached PNG and returns its URL.

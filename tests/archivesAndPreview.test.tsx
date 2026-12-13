@@ -621,3 +621,68 @@ test("supports password-protected ZIP and 7z archives for compression, browsing,
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("renders SVG files in Details pane, Quick Look (with source & canvas toggles), and Grid thumbnails", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `svg-preview-e2e-${Date.now()}`);
+  try {
+    const validSvg = FileSystem.createFile(root, "badge.svg");
+    FileSystem.writeTextFile(
+      validSvg,
+      [
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 80">`,
+        `  <rect width="160" height="80" rx="12" fill="#2563eb"/>`,
+        `  <circle cx="80" cy="40" r="22" fill="#ffffff"/>`,
+        `</svg>`,
+      ].join("\n"),
+    );
+
+    const brokenSvg = FileSystem.createFile(root, "broken.svg");
+    FileSystem.writeTextFile(brokenSvg, "<svg><unclosed-tag>");
+
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, root);
+    await app.waitFor("label:badge.svg");
+    await app.waitFor("label:broken.svg");
+
+    // 1. Details pane renders valid SVG via resvg and displays intrinsic vector dimensions
+    await app.press("label:Show details pane");
+    await app.press("label:badge.svg");
+    await app.waitFor("id:details-image-preview");
+    await app.waitFor("160 × 80 px");
+
+    // 2. Quick Look renders valid SVG with canvas tone toggle and Source/Preview toggle
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitFor("id:quick-look-svg-preview");
+    await app.waitFor("id:quick-look-svg-bg-btn");
+    await app.waitFor("id:quick-look-svg-mode-btn");
+    await app.press("id:quick-look-svg-bg-btn");
+
+    // Switch to XML source view and back to rendered SVG preview
+    await app.press("id:quick-look-svg-mode-btn");
+    await app.waitFor("id:quick-look-svg-preview", { state: "gone" });
+    await app.waitUntil(() => app.texts().some((txt) => txt.includes("viewBox")));
+    await app.press("id:quick-look-svg-mode-btn");
+    await app.waitFor("id:quick-look-svg-preview");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    // 3. Malformed SVG gracefully falls back to XML source preview without crashing
+    await app.press("label:broken.svg");
+    await app.keyboard.press("space");
+    await app.waitFor("id:quick-look-modal");
+    await app.waitUntil(() => app.texts().some((txt) => txt.includes("<unclosed-tag>")));
+    expect(app.accessibility("id:quick-look-svg-preview")).toBeNull();
+    await app.keyboard.press("escape");
+    await app.waitFor("id:quick-look-modal", { state: "gone" });
+
+    // 4. Grid Large icons view renders async SVG thumbnail card
+    await app.press("id:view-menu-trigger");
+    await app.press("label:Large icons");
+    await app.waitFor("id:grid-svg-thumbnail");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

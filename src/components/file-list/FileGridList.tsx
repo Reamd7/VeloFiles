@@ -2,7 +2,7 @@
 import type { ListRef } from "nsh";
 import { cleanup, effect, Image, List, View } from "nsh";
 import type { FileEntry } from "explorer-fs";
-import { displayEntryName, isPreviewableImage, pathToFileUrl } from "../../format";
+import { displayEntryName, isPreviewableImage, isSvgEntry, pathToFileUrl } from "../../format";
 import {
   cancelFileDrag,
   clearSelection,
@@ -38,12 +38,70 @@ import {
   TagDots,
 } from "./fileListInteractions";
 import {
+  getCachedSvgThumbnail,
+  markSvgThumbnailFailed,
+  requestSvgThumbnail,
+  svgThumbCacheKey,
+  svgThumbCacheVersion,
+} from "./svgThumbnailCache";
+import {
   createMarqueeController,
   estimateGridContentHeight,
   hitTestGridRows,
   MarqueeOverlay,
   wasMarqueeJustEnded,
 } from "./marqueeSelection";
+
+function SvgGridThumbnail(props: {
+  entry: FileEntry;
+  iconSize: number;
+  thumbClass: string;
+  iconBoxClass: string;
+}) {
+  const thumbKey = () =>
+    svgThumbCacheKey(props.entry.path, props.entry.modifiedMs, props.entry.size);
+
+  effect(() => {
+    const e = props.entry;
+    const key = svgThumbCacheKey(e.path, e.modifiedMs, e.size);
+    if (!getCachedSvgThumbnail(key)) {
+      requestSvgThumbnail(e.path, e.modifiedMs, e.size, 256);
+    }
+  });
+
+  const readyUrl = () => {
+    void svgThumbCacheVersion();
+    const state = getCachedSvgThumbnail(thumbKey());
+    return state?.status === "ready" ? state.url : "";
+  };
+
+  return (
+    <If
+      when={readyUrl().length > 0}
+      else={
+        <View class={`${props.iconBoxClass} items-center justify-end pb-0.5`}>
+          <FileEntryIcon entry={props.entry} size={props.iconSize} />
+        </View>
+      }
+    >
+      <View class={`relative ${props.thumbClass} items-center justify-end`}>
+        <View
+          testID="grid-svg-thumbnail"
+          class="size-full items-center justify-center overflow-hidden rounded-md border border-border/60 bg-white p-1"
+        >
+          <Image
+            src={readyUrl()}
+            onError={() =>
+              markSvgThumbnailFailed(props.entry.path, props.entry.modifiedMs, props.entry.size)
+            }
+            class="size-full object-contain"
+          />
+        </View>
+        <GitStatusBadgeOverlay path={props.entry.path} iconSize={props.iconSize} />
+      </View>
+    </If>
+  );
+}
 
 export function FileGridList(props: {
   pane: PaneId;
@@ -270,36 +328,48 @@ export function FileGridList(props: {
                                 } ${MOTION_CLASSES.hoverWash}`}
                               >
                                 <If
-                                  when={
-                                    isPreviewableImage(entry()) &&
-                                    !isArchiveView(entry().path) &&
-                                    !failedThumbnails()[entry().path]
-                                  }
+                                  when={isSvgEntry(entry()) && !isArchiveView(entry().path)}
                                   else={
-                                    <View
-                                      class={`${gridMetrics().iconBoxClass} items-center justify-end pb-0.5`}
+                                    <If
+                                      when={
+                                        isPreviewableImage(entry()) &&
+                                        !isArchiveView(entry().path) &&
+                                        !failedThumbnails()[entry().path]
+                                      }
+                                      else={
+                                        <View
+                                          class={`${gridMetrics().iconBoxClass} items-center justify-end pb-0.5`}
+                                        >
+                                          <FileEntryIcon
+                                            entry={entry()}
+                                            size={gridMetrics().iconSize}
+                                          />
+                                        </View>
+                                      }
                                     >
-                                      <FileEntryIcon
-                                        entry={entry()}
-                                        size={gridMetrics().iconSize}
-                                      />
-                                    </View>
+                                      <View
+                                        class={`relative ${gridMetrics().thumbClass} items-center justify-end`}
+                                      >
+                                        <Image
+                                          src={pathToFileUrl(entry().path)}
+                                          onError={() => markThumbnailFailed(entry().path)}
+                                          style={{ objectPosition: "center bottom" }}
+                                          class="size-full object-contain"
+                                        />
+                                        <GitStatusBadgeOverlay
+                                          path={entry().path}
+                                          iconSize={gridMetrics().iconSize}
+                                        />
+                                      </View>
+                                    </If>
                                   }
                                 >
-                                  <View
-                                    class={`relative ${gridMetrics().thumbClass} items-center justify-end`}
-                                  >
-                                    <Image
-                                      src={pathToFileUrl(entry().path)}
-                                      onError={() => markThumbnailFailed(entry().path)}
-                                      style={{ objectPosition: "center bottom" }}
-                                      class="size-full object-contain"
-                                    />
-                                    <GitStatusBadgeOverlay
-                                      path={entry().path}
-                                      iconSize={gridMetrics().iconSize}
-                                    />
-                                  </View>
+                                  <SvgGridThumbnail
+                                    entry={entry()}
+                                    iconSize={gridMetrics().iconSize}
+                                    thumbClass={gridMetrics().thumbClass}
+                                    iconBoxClass={gridMetrics().iconBoxClass}
+                                  />
                                 </If>
                                 <If
                                   when={renaming()}

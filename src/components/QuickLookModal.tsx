@@ -1,4 +1,4 @@
-import { Image, platform, resource, Scroll, signal, View } from "nsh";
+import { effect, Image, platform, resource, Scroll, signal, View } from "nsh";
 import { Dialog as BaseDialog, Editor, TextView } from "nsh/base";
 import { FilePreview } from "file-preview";
 import { is3mfPath } from "../archivePath";
@@ -32,6 +32,13 @@ import { AudioPreviewBody, VideoPreviewBody } from "./preview/MediaPreview";
 export function QuickLookModal() {
   const imageDims = signal<Record<string, { width: number; height: number }>>({});
   const imageFailed = signal<Record<string, boolean>>({});
+  const svgViewMode = signal<"rendered" | "source">("rendered");
+  const svgCanvasTone = signal<"light" | "dark">("light");
+
+  effect(() => {
+    void quickLookEntry()?.path;
+    svgViewMode.set("rendered");
+  });
 
   const previewRes = resource(
     () => {
@@ -61,6 +68,30 @@ export function QuickLookModal() {
 
   const showMarkdownSource = () =>
     previewRes()?.mode === "markdown" && previewMarkdownMode() === "source";
+
+  const showSvgRendered = () => {
+    const res = previewRes();
+    const entry = quickLookEntry();
+    return Boolean(
+      res &&
+        entry &&
+        res.mode === "svg" &&
+        svgViewMode() === "rendered" &&
+        res.fileUrl.length > 0 &&
+        !imageFailed()[entry.path],
+    );
+  };
+
+  const showSvgSource = () => {
+    const res = previewRes();
+    const entry = quickLookEntry();
+    return Boolean(
+      res &&
+        entry &&
+        res.mode === "svg" &&
+        (svgViewMode() === "source" || imageFailed()[entry.path] || !res.fileUrl),
+    );
+  };
 
   const canStep = () => visibleEntries().length > 1;
 
@@ -111,19 +142,33 @@ export function QuickLookModal() {
                   <If
                     when={
                       (previewRes()?.lineCount ?? 0) > 0 &&
-                      previewRes()?.mode !== "table"
+                      previewRes()?.mode !== "table" &&
+                      !showSvgRendered()
                     }
                   >
                     <Text class="text-xs text-muted-foreground tabular-nums">
                       {t("quickLook.lines", { count: previewRes()?.lineCount ?? 0 })}
                     </Text>
                   </If>
-                  <If when={imageDims()[entry().path]}>
-                    {(dims) => (
-                      <Text class="text-xs text-muted-foreground tabular-nums">
-                        {dims().width} × {dims().height} px
-                      </Text>
-                    )}
+                  <If
+                    when={
+                      previewRes()?.mode === "svg" &&
+                      (previewRes()?.svgWidth ?? 0) > 0 &&
+                      (previewRes()?.svgHeight ?? 0) > 0
+                    }
+                    else={
+                      <If when={imageDims()[entry().path]}>
+                        {(dims) => (
+                          <Text class="text-xs text-muted-foreground tabular-nums">
+                            {dims().width} × {dims().height} px
+                          </Text>
+                        )}
+                      </If>
+                    }
+                  >
+                    <Text class="text-xs text-muted-foreground tabular-nums">
+                      {previewRes()?.svgWidth} × {previewRes()?.svgHeight} px
+                    </Text>
                   </If>
                 </View>
               </View>
@@ -147,6 +192,44 @@ export function QuickLookModal() {
                     onPress={() => stepQuickLook(1)}
                   />
                 </If>
+                  <If when={previewRes()?.mode === "svg"}>
+                    <If when={showSvgRendered()}>
+                      <IconButton
+                        testID="quick-look-svg-bg-btn"
+                        icon={svgCanvasTone() === "light" ? "moon" : "sun"}
+                        size="sm"
+                        accessibilityLabel={
+                          svgCanvasTone() === "light"
+                            ? t("quickLook.svgDarkCanvas")
+                            : t("quickLook.svgLightCanvas")
+                        }
+                        tooltip={
+                          svgCanvasTone() === "light"
+                            ? t("quickLook.svgDarkCanvas")
+                            : t("quickLook.svgLightCanvas")
+                        }
+                        onPress={() =>
+                          svgCanvasTone.set(svgCanvasTone() === "light" ? "dark" : "light")
+                        }
+                      />
+                    </If>
+                    <If when={(previewRes()?.content.length ?? 0) > 0}>
+                      <Button
+                        testID="quick-look-svg-mode-btn"
+                        label={
+                          svgViewMode() === "source"
+                            ? t("quickLook.svgRendered")
+                            : t("quickLook.svgSource")
+                        }
+                        variant="outline"
+                        size="xs"
+                        selected={svgViewMode() === "source"}
+                        onPress={() =>
+                          svgViewMode.set(svgViewMode() === "source" ? "rendered" : "source")
+                        }
+                      />
+                    </If>
+                  </If>
                   <If when={previewRes()?.mode === "markdown"}>
                     <Button
                       testID="quick-look-md-mode-btn"
@@ -169,7 +252,8 @@ export function QuickLookModal() {
                     when={
                       previewRes()?.mode === "code" ||
                       previewRes()?.mode === "text" ||
-                      showMarkdownSource()
+                      showMarkdownSource() ||
+                      showSvgSource()
                     }
                   >
                     <Button
@@ -230,7 +314,10 @@ export function QuickLookModal() {
                     when={previewRes.state() === "pending" && !previewRes()}
                 else={
                   <If
-                    when={previewRes()?.mode === "image" && !imageFailed()[entry().path]}
+                    when={
+                      (previewRes()?.mode === "image" && !imageFailed()[entry().path]) ||
+                      showSvgRendered()
+                    }
                     else={
                       <If
                         when={previewRes()?.mode === "video"}
@@ -254,7 +341,8 @@ export function QuickLookModal() {
                                               when={
                                                 previewRes()?.mode === "markdown" ||
                                                 previewRes()?.mode === "code" ||
-                                                previewRes()?.mode === "text"
+                                                previewRes()?.mode === "text" ||
+                                                showSvgSource()
                                               }
                                               else={
                                                 /* Folder / Binary summary card */
@@ -370,22 +458,34 @@ export function QuickLookModal() {
                       </If>
                     }
                   >
-                    {/* Full-size Image Preview */}
+                    {/* Full-size Image or Rendered SVG Preview */}
                     <View class="flex-1 items-center justify-center p-4">
-                      <Image
-                        src={previewRes()?.fileUrl ?? ""}
-                        onLoad={({ size }) => {
-                          const p = entry().path;
-                          if (size.width > 0 && size.height > 0) {
-                            imageDims.update((m) => ({ ...m, [p]: size }));
-                          }
-                        }}
-                        onError={() => {
-                          const p = entry().path;
-                          imageFailed.update((m) => ({ ...m, [p]: true }));
-                        }}
-                        class="size-full object-contain"
-                      />
+                      <View
+                        testID={previewRes()?.mode === "svg" ? "quick-look-svg-preview" : "quick-look-image-preview"}
+                        class={
+                          previewRes()?.mode === "svg"
+                            ? `size-full items-center justify-center overflow-hidden rounded-lg border border-border p-4 ${
+                                svgCanvasTone() === "light" ? "bg-white" : "bg-[#18181b]"
+                              }`
+                            : "size-full items-center justify-center"
+                        }
+                      >
+                        <Image
+                          src={previewRes()?.fileUrl ?? ""}
+                          onLoad={({ size }) => {
+                            if (previewRes()?.mode === "svg") return;
+                            const p = entry().path;
+                            if (size.width > 0 && size.height > 0) {
+                              imageDims.update((m) => ({ ...m, [p]: size }));
+                            }
+                          }}
+                          onError={() => {
+                            const p = entry().path;
+                            imageFailed.update((m) => ({ ...m, [p]: true }));
+                          }}
+                          class="size-full object-contain"
+                        />
+                      </View>
                     </View>
                   </If>
                 }

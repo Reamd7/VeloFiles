@@ -19,6 +19,7 @@ unrar-rs = { version = "0.16", default-features = false, features = ["crypto-rus
 encoding_rs = "0.8"
 tobj = "4"
 gltf = { version = "1", default-features = false, features = ["import", "utils"] }
+resvg = "0.45"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
