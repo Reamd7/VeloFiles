@@ -118,7 +118,10 @@ function savePaneScrollOffset(key: string, offset: number) {
   }
 }
 
-export function FileListView(props: { pane?: PaneId }) {
+export function FileListView(props: {
+  pane?: PaneId;
+  onHoverChange?: (hovered: boolean) => void;
+}) {
   const pane = (): PaneId => props.pane ?? "left";
   const state = () => paneState(pane());
   const entries = () => paneVisibleEntries(pane());
@@ -695,6 +698,8 @@ export function FileListView(props: { pane?: PaneId }) {
       trigger={(onContextMenu) => (
         <View
           onContextMenu={onContextMenu}
+          onMouseEnter={() => props.onHoverChange?.(true)}
+          onMouseLeave={() => props.onHoverChange?.(false)}
           ref={(r) => {
             paneFocusRef = r;
             registerDropTarget({

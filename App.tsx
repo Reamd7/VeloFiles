@@ -1,4 +1,4 @@
-import type { InputRef } from "nsh";
+import type { InputRef, MouseEvent } from "nsh";
 import { cleanup, effect, mount, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Application, isAvailable as desktopAvailable, Window } from "nsh/desktop";
@@ -25,6 +25,7 @@ import { ExplorerDialogs } from "./src/components/ExplorerDialogs";
 import { FileDragGhost } from "./src/components/FileDragGhost";
 import { prewarmCommonSystemIcons } from "./src/components/FileEntryIcon";
 import { FileListView } from "./src/components/FileListView";
+import { resolveMouseNavigationAction } from "./src/components/explorerMouseInteractions";
 import { PropertiesDialog } from "./src/components/PropertiesDialog";
 import { QuickLauncherModal, QuickLauncherPanel } from "./src/components/QuickLauncherModal";
 import { QuickLookModal } from "./src/components/QuickLookModal";
@@ -40,6 +41,7 @@ import { TransferConflictDialog } from "./src/components/TransferConflictDialog"
 import { TransferProgressBanner } from "./src/components/TransferProgressBanner";
 import { TrashView } from "./src/components/TrashView";
 import {
+  activeDialog,
   activeTabId,
   activeTaskCount,
   applyCurrentAppearance,
@@ -51,6 +53,7 @@ import {
   closeLauncher,
   closeReleaseNotesModal,
   confirmQuitIfBusy,
+  conflictPrompt,
   createTabsStore,
   createWindowActionUi,
   currentPath,
@@ -60,6 +63,8 @@ import {
   dualPaneEnabled,
   floatingLauncher,
   focusExplorerWindow,
+  goBack,
+  goForward,
   HOME_VIEW_PATH,
   isSettingsView,
   isTrashView,
@@ -71,6 +76,8 @@ import {
   openWindowCount,
   openWindows,
   parseVirtualShellNamespaceArg,
+  propertiesEntry,
+  quickLookEntry,
   quickSearchEnabled,
   registerTabsStore,
   registerWindowActionUi,
@@ -80,6 +87,7 @@ import {
   setDetailsWidth,
   setFocusedWindowId,
   setSidebarWidth,
+  shortcutRecording,
   sidebarOpen,
   sidebarWidth,
   TabsStoreProvider,
@@ -92,12 +100,14 @@ import {
   workspaceSplitDropSide,
   workspaceSwapDropSide,
   type ExplorerWindowSpec,
+  type PaneId,
 } from "./src/store";
 import { Icon, Text } from "./src/ui";
 
 function App(props: { windowId: string; onCloseWindow: () => void }) {
   let pathInput: InputRef | undefined;
   let searchInput: InputRef | undefined;
+  let hoveredPane: PaneId | null = null;
 
   bindExplorerWindowKeymaps({
     windowId: props.windowId,
@@ -118,10 +128,29 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
   const hasBackdrop = () => windowBackdrop() !== "none";
   cleanup(() => registerWorkspaceDropRef(null));
 
+  const handleWindowMouseUp = (e: MouseEvent) => {
+    const allowed =
+      shortcutRecording() === null &&
+      activeDialog() === null &&
+      conflictPrompt() === null &&
+      propertiesEntry() === null &&
+      quickLookEntry() === null &&
+      !launcherOpen();
+    const action = resolveMouseNavigationAction(e, allowed);
+    if (!action) return;
+    const targetPane = dualPaneEnabled() && hoveredPane ? hoveredPane : undefined;
+    if (action === "back") {
+      goBack(targetPane);
+    } else {
+      goForward(targetPane);
+    }
+  };
+
   return (
     <View
       testID={`explorer-window-${props.windowId}`}
       onTouchStartCapture={() => setFocusedWindowId(props.windowId)}
+      onMouseUp={handleWindowMouseUp}
       class={hasBackdrop() ? "relative flex-1 bg-background/65" : "relative flex-1 bg-background"}
     >
       <If when={canNavigateFileList()}>
@@ -189,12 +218,24 @@ function App(props: { windowId: string; onCloseWindow: () => void }) {
                                 handleAccessibilityLabel={t("app.resizePane")}
                               >
                                 <ResizablePanel minSize={260}>
-                                  <FileListView pane="left" />
+                                  <FileListView
+                                    pane="left"
+                                    onHoverChange={(hovered) => {
+                                      if (hovered) hoveredPane = "left";
+                                      else if (hoveredPane === "left") hoveredPane = null;
+                                    }}
+                                  />
                                 </ResizablePanel>
 
                                 <ResizablePanel visible={dualPaneEnabled()} minSize={260}>
                                   <If when={dualPaneEnabled()}>
-                                    <FileListView pane="right" />
+                                    <FileListView
+                                      pane="right"
+                                      onHoverChange={(hovered) => {
+                                        if (hovered) hoveredPane = "right";
+                                        else if (hoveredPane === "right") hoveredPane = null;
+                                      }}
+                                    />
                                   </If>
                                 </ResizablePanel>
 

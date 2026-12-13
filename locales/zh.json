@@ -1072,6 +1072,8 @@
       "builtinSwitchPane": "双栏分屏模式下切换左右活动窗格",
       "builtinEscape": "关闭当前弹窗、快速预览、清除搜索或取消选择",
       "builtinMultiSelect": "点击多选或按住 Shift 连续范围选择",
+      "builtinMouseSideKeys": "鼠标侧键（后退 / 前进）",
+      "builtinMouseSide": "在文件浏览历史中快速后退或前进（双栏模式下作用于鼠标所在窗格）",
       "builtinTabMouseKeys": "双击 / 中键 / 滚轮",
       "builtinTabMouse": "标签栏双击或中键关闭标签页，滚轮快速切换标签页",
       "actions": {

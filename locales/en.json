@@ -1072,6 +1072,8 @@
       "builtinSwitchPane": "Switch active pane in Dual Pane view",
       "builtinEscape": "Dismiss dialog, Quick Look, search filter, or clear selection",
       "builtinMultiSelect": "Toggle or range-select multiple items",
+      "builtinMouseSideKeys": "Mouse Back / Forward",
+      "builtinMouseSide": "Navigate back or forward in history (targets hovered pane in Dual Pane)",
       "builtinTabMouseKeys": "Double-click / Middle-click / Wheel",
       "builtinTabMouse": "Double-click or middle-click to close tabs; scroll wheel to switch tabs",
       "actions": {
