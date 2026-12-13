@@ -213,6 +213,7 @@ export interface FileCompactListProps {
   onToggleGroup: (groupId: string) => void;
   onCollapseAllGroups: () => void;
   onExpandAllGroups: () => void;
+  onWheelZoom?: (e: WheelEvent) => void;
 }
 
 function FlatCompactList(props: FileCompactListProps) {
@@ -249,7 +250,12 @@ function FlatCompactList(props: FileCompactListProps) {
   });
 
   const handleHorizontalWheel = (e: WheelEvent) => {
-    if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
+    if (e.modifiers.control) {
+      // NSH dispatches `onWheel` only to the nearest listener; forward Ctrl+Wheel to pane view zoom.
+      props.onWheelZoom?.(e);
+      return;
+    }
+    if (e.modifiers.platform || e.modifiers.alt) return;
     if (Math.abs(e.delta.y) <= 0 || Math.abs(e.delta.x) > Math.abs(e.delta.y)) return;
     const ref = localListRef;
     if (!ref) return;

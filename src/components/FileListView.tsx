@@ -1018,6 +1018,7 @@ export function FileListView(props: {
                               onToggleGroup={toggleGroupCollapsed}
                               onCollapseAllGroups={collapseAllGroups}
                               onExpandAllGroups={expandAllGroups}
+                              onWheelZoom={handlePaneWheel}
                             />
                           </If>
                         }
