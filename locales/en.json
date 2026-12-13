@@ -1074,6 +1074,8 @@
       "builtinMultiSelect": "Toggle or range-select multiple items",
       "builtinMouseSideKeys": "Mouse Back / Forward",
       "builtinMouseSide": "Navigate back or forward in history (targets hovered pane in Dual Pane)",
+      "builtinCtrlWheelKeys": "Ctrl + Wheel",
+      "builtinCtrlWheel": "Cycle file icon size and view mode (Extra large / Large / Medium / Small / Details / Columns)",
       "builtinTabMouseKeys": "Double-click / Middle-click / Wheel",
       "builtinTabMouse": "Double-click or middle-click to close tabs; scroll wheel to switch tabs",
       "actions": {

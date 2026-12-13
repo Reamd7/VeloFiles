@@ -49,6 +49,7 @@ const BUILTIN_SHORTCUT_ROWS: { keys: () => string; action: () => string }[] = [
   { keys: () => "Esc", action: () => t("settings.shortcuts.builtinEscape") },
   { keys: () => "Ctrl+Click / Shift+Click", action: () => t("settings.shortcuts.builtinMultiSelect") },
   { keys: () => t("settings.shortcuts.builtinMouseSideKeys"), action: () => t("settings.shortcuts.builtinMouseSide") },
+  { keys: () => t("settings.shortcuts.builtinCtrlWheelKeys"), action: () => t("settings.shortcuts.builtinCtrlWheel") },
   { keys: () => t("settings.shortcuts.builtinTabMouseKeys"), action: () => t("settings.shortcuts.builtinTabMouse") },
 ];
 

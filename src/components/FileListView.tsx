@@ -1,9 +1,10 @@
-import type { ListRef, ViewRef } from "nsh";
+import type { ListRef, ViewRef, WheelEvent } from "nsh";
 import { cleanup, computed, effect, signal, View } from "nsh";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import { folderTitleFromPath, groupEntries, type EntryGroup } from "../format";
 import { localizedTagLabel, t } from "../i18n";
 import {
+  activeDialog,
   activePane,
   activeTabId,
   autoCalculateFolderSizes,
@@ -15,6 +16,7 @@ import {
   clearSelection,
   clipboard,
   compactView,
+  conflictPrompt,
   currentWindowId,
   detailsColumnWidths,
   dualPaneEnabled,
@@ -42,6 +44,7 @@ import {
   isTagView,
   isVirtualView,
   keyboardZone,
+  launcherOpen,
   navigate,
   openNewFolderDialog,
   paneGlobalSearchMeta,
@@ -59,6 +62,8 @@ import {
   paneVisibleEntries,
   parseArchiveViewPath,
   pathsEqual,
+  propertiesEntry,
+  quickLookEntry,
   refresh,
   registerDropTarget,
   removeFavorite,
@@ -66,16 +71,24 @@ import {
   selectionScrollSeq,
   selectOnly,
   setActivePane,
+  setGridSize,
   setPaneGridColumnCount,
   setSearchQuery,
   setSearchScope,
+  setViewMode,
+  shortcutRecording,
   startFileDrag,
+  supportsColumnsViewForPath,
   tagColorFromPath,
   unlockArchiveAndRefresh,
   tagDef,
   unregisterDropTarget,
   type PaneId,
 } from "../store";
+import {
+  createViewZoomWheelStepper,
+  stepViewZoomPreset,
+} from "./explorerMouseInteractions";
 import { FileColumnsView } from "./FileColumnsView";
 import { HomeView } from "./HomeView";
 import { ShellContextMenuHost } from "./ShellContextMenu";
@@ -123,6 +136,7 @@ export function FileListView(props: {
   onHoverChange?: (hovered: boolean) => void;
 }) {
   const pane = (): PaneId => props.pane ?? "left";
+  const viewZoomStepper = createViewZoomWheelStepper();
   const state = () => paneState(pane());
   const entries = () => paneVisibleEntries(pane());
   const isActive = () => activePane() === pane();
@@ -684,6 +698,37 @@ export function FileListView(props: {
     }
   };
 
+  const handlePaneWheel = (e: WheelEvent) => {
+    const overlayBlocking =
+      shortcutRecording() !== null ||
+      activeDialog() !== null ||
+      conflictPrompt() !== null ||
+      propertiesEntry() !== null ||
+      quickLookEntry() !== null ||
+      launcherOpen();
+    if (overlayBlocking) {
+      viewZoomStepper.reset();
+      return;
+    }
+    const dirPath = state().path;
+    if (isHomeView(dirPath) || paneIsGlobalSearch(pane())) {
+      viewZoomStepper.reset();
+      return;
+    }
+    const delta = viewZoomStepper.step(e);
+    if (delta === 0) return;
+
+    const allowColumns =
+      supportsColumnsViewForPath(dirPath) && !dualPaneEnabled() && !paneIsGlobalSearch(pane());
+    const next = stepViewZoomPreset(paneViewMode(pane()), paneGridSize(pane()), delta, allowColumns);
+    if (!next) return;
+    if (next.viewMode === "grid") {
+      setGridSize(next.gridSize, pane());
+    } else {
+      setViewMode(next.viewMode, pane());
+    }
+  };
+
   return (
     <ShellContextMenuHost
       pane={pane()}
@@ -698,6 +743,7 @@ export function FileListView(props: {
       trigger={(onContextMenu) => (
         <View
           onContextMenu={onContextMenu}
+          onWheel={handlePaneWheel}
           onMouseEnter={() => props.onHoverChange?.(true)}
           onMouseLeave={() => props.onHoverChange?.(false)}
           ref={(r) => {
