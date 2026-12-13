@@ -666,10 +666,20 @@ test("renders SVG files in Details pane, Quick Look (with source & canvas toggle
     await app.waitUntil(() => app.texts().some((txt) => txt.includes("viewBox")));
     await app.press("id:quick-look-svg-mode-btn");
     await app.waitFor("id:quick-look-svg-preview");
+
+    // Stepping to the next file (SVG -> broken XML code) keeps Next button fixed in place
+    const nextBtnBefore = app.layout("id:quick-look-next-btn");
+    expect(nextBtnBefore).not.toBeNull();
+    await app.press("id:quick-look-next-btn");
+    await app.waitUntil(() => app.texts().some((txt) => txt.includes("<unclosed-tag>")));
+    expect(app.accessibility("id:quick-look-svg-preview")).toBeNull();
+    const nextBtnAfter = app.layout("id:quick-look-next-btn");
+    expect(nextBtnAfter).not.toBeNull();
+    expect(Math.abs(nextBtnAfter!.x - nextBtnBefore!.x)).toBeLessThanOrEqual(1);
     await app.keyboard.press("escape");
     await app.waitFor("id:quick-look-modal", { state: "gone" });
 
-    // 3. Malformed SVG gracefully falls back to XML source preview without crashing
+    // 3. Re-opening broken.svg directly also falls back to XML source preview cleanly
     await app.press("label:broken.svg");
     await app.keyboard.press("space");
     await app.waitFor("id:quick-look-modal");
