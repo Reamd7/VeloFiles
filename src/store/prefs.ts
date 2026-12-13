@@ -44,18 +44,71 @@ export const PREVIEW_TEXT_LIMIT_PRESETS: readonly PreviewTextLimitKb[] = [256, 5
 export type { AccentColor, FontFamilyPreference, LanguagePreference, ThemePreference };
 export { BUNDLED_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_SIZE_PRESETS, MAX_FONT_SIZE, MIN_FONT_SIZE };
 
+const DISK_TREE_PRESET_ORDER: readonly DiskTreeWorkerPreset[] = [
+  "miser",
+  "balanced",
+  "aggressive",
+  "max",
+];
+
+const DISK_TREE_PRESET_PRIORITY: Record<DiskTreeWorkerPreset, number> = {
+  balanced: 4,
+  max: 3,
+  miser: 2,
+  aggressive: 1,
+};
+
 export function resolveDiskTreeWorkers(preset: DiskTreeWorkerPreset, cpus: number): number {
   const c = Math.max(1, Math.floor(cpus));
   switch (preset) {
     case "miser":
-      return c >= 4 ? Math.max(2, Math.min(4, Math.floor(c / 8))) : 1;
+      return c >= 12 ? Math.min(4, Math.max(2, Math.floor(c / 8))) : 1;
     case "balanced":
-      return Math.max(2, Math.min(c, Math.floor(c / 4)));
+      if (c <= 2) return 1;
+      if (c <= 8) return 2;
+      return Math.min(c, Math.floor(c / 4));
     case "aggressive":
-      return Math.max(2, Math.min(c, Math.floor(c / 2)));
+      if (c <= 1) return 1;
+      if (c === 4) return 3;
+      return Math.min(c, Math.max(2, Math.floor(c / 2)));
     case "max":
       return c;
   }
+}
+
+/**
+ * Returns only the distinct, strictly ascending worker presets meaningful for the host CPU count
+ * (e.g. 1 core -> [balanced]; 2 cores -> [balanced, max]; 3 cores -> [miser, balanced, max];
+ * 4+ cores -> [miser, balanced, aggressive, max]).
+ */
+export function getAvailableDiskTreeWorkerPresets(cpus: number): DiskTreeWorkerPreset[] {
+  const byWorkers = new Map<number, DiskTreeWorkerPreset>();
+  for (const preset of DISK_TREE_PRESET_ORDER) {
+    const count = resolveDiskTreeWorkers(preset, cpus);
+    const prev = byWorkers.get(count);
+    if (!prev || DISK_TREE_PRESET_PRIORITY[preset] > DISK_TREE_PRESET_PRIORITY[prev]) {
+      byWorkers.set(count, preset);
+    }
+  }
+  return DISK_TREE_PRESET_ORDER.filter((p) => byWorkers.get(resolveDiskTreeWorkers(p, cpus)) === p);
+}
+
+/**
+ * Maps any persisted preset onto a visible preset for the current host CPU count
+ * (preserving the exact resolved thread count when a preset was collapsed on low-core machines).
+ */
+export function resolveEffectiveDiskTreeWorkerPreset(
+  preset: DiskTreeWorkerPreset,
+  cpus: number,
+): DiskTreeWorkerPreset {
+  const available = getAvailableDiskTreeWorkerPresets(cpus);
+  if (available.includes(preset)) return preset;
+  const targetWorkers = resolveDiskTreeWorkers(preset, cpus);
+  return (
+    available.find((p) => resolveDiskTreeWorkers(p, cpus) === targetWorkers) ??
+    available[0] ??
+    "balanced"
+  );
 }
 
 export interface FavoriteFolder {

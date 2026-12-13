@@ -117,6 +117,7 @@ export function DiskTreeDuplicatesPanel(props: {
   }) => void;
   onPathsRemovedFromArena: (paths: string[]) => void;
   onSelfMutation?: () => void;
+  onBusyChange?: (busy: boolean) => void;
   onStatusMsg: (msg: string | null) => void;
 }) {
   let activeJobId: number | null = null;
@@ -247,6 +248,7 @@ export function DiskTreeDuplicatesPanel(props: {
   cleanup(() => {
     stopPolling();
     activeJobId = null;
+    props.onBusyChange?.(false);
   });
 
   const effectiveMaster = (group: DuplicateGroup): DedupeFileItem => {
@@ -571,6 +573,10 @@ export function DiskTreeDuplicatesPanel(props: {
     return st === "bucketing" || st === "metadata" || st === "partial_hash" || st === "full_hash";
   };
 
+  effect(() => {
+    props.onBusyChange?.(isScanning() || busyAction() !== null);
+  });
+
   const stageDescription = () => {
     const p = progress();
     if (!p) return t("diskTree.dedupe.stageBucketing");
@@ -617,9 +623,10 @@ export function DiskTreeDuplicatesPanel(props: {
             trigger={
               <BaseButton
                 testID="dedupe-min-size-btn"
+                disabled={isScanning() || busyAction() !== null}
                 accessibilityLabel={t("diskTree.dedupe.minSizeA11y")}
                 tooltip={<TooltipBubble label={t("diskTree.dedupe.minSizeTooltip")} />}
-                class={`h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                class={`h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted disabled:opacity-40 focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
               >
                 <Text class="text-xs text-foreground tabular-nums">
                   {t("diskTree.dedupe.minSizePrefix", { size: dedupeMinSizeLabel(minSizeBytes()) })}
@@ -634,6 +641,7 @@ export function DiskTreeDuplicatesPanel(props: {
                   label={`≥ ${opt().label}`}
                   checked={minSizeBytes() === opt().bytes}
                   onSelect={() => {
+                    if (isScanning() || busyAction() !== null) return;
                     minSizeBytes.set(opt().bytes);
                     props.onSessionPatch({ dedupeMinSizeBytes: opt().bytes });
                   }}

@@ -114,8 +114,11 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   const contextRow = signal<EnrichedTreemapItem | null>(null);
   const statusMsg = signal<string | null>(null);
   const busyTrash = signal(false);
+  const dedupeBusy = signal(false);
   const externalChangeCount = signal(0);
   const externalBannerDismissed = signal(false);
+
+  const isBusy = () => progress()?.state === "scanning" || dedupeBusy() || busyTrash();
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let watchPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -280,6 +283,9 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   const selectViewMode = (next: DiskTreeViewMode) => {
     if (activeTabKey) {
       updateDiskTreeSession(activeTabKey, { viewMode: next });
+    }
+    if (next !== "duplicates") {
+      dedupeBusy.set(false);
     }
     statusMsg.set(null);
     viewMode.set(next);
@@ -475,6 +481,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   };
 
   const triggerRescan = () => {
+    if (isBusy()) return;
     startNewScan(
       props.tabId,
       props.rootPath,
@@ -520,6 +527,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     stopWatchPolling();
     watchedScanId = null;
     clearFilterTimer();
+    dedupeBusy.set(false);
     activeScanId = null;
     activeTabKey = null;
     liveFilterQuery = "";
@@ -750,6 +758,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         canStepUp={canStepUp()}
         cpuCount={cpuCount}
         viewMode={viewMode()}
+        busy={isBusy()}
         onSelectViewMode={selectViewMode}
         onGoParent={goParentNode}
         onDrill={drillTo}
@@ -874,6 +883,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
             }}
             onPathsRemovedFromArena={handleArenaPathsRemoved}
             onSelfMutation={suppressSelfMutation}
+            onBusyChange={(busy) => dedupeBusy.set(busy)}
             onStatusMsg={(msg) => statusMsg.set(msg)}
           />
         </If>

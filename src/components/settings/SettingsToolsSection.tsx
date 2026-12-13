@@ -12,6 +12,7 @@ import {
   diskTreeSort,
   diskTreeWorkerPreset,
   floatingLauncher,
+  getAvailableDiskTreeWorkerPresets,
   globalHotkeyCombo,
   globalHotkeyEnabled,
   globalHotkeyError,
@@ -20,6 +21,7 @@ import {
   quickSearchEnabled,
   rebuildSearchIndex,
   resolveDiskTreeWorkers,
+  resolveEffectiveDiskTreeWorkerPreset,
   serviceUpdating,
   setDiskTreeApparentSize,
   setDiskTreeDepth,
@@ -358,12 +360,21 @@ export function SettingsToolsSection(props: { showCard: ShowCardFn; cpuCount: nu
               right={<Badge label={t("diskTree.cpusBadge", { count: props.cpuCount })} />}
             >
               <View class="gap-1.5">
-                <Each of={DISK_TREE_WORKER_PRESETS} key={(p) => p.id}>
+                <Each
+                  of={DISK_TREE_WORKER_PRESETS.filter((p) =>
+                    getAvailableDiskTreeWorkerPresets(props.cpuCount).includes(p.id),
+                  )}
+                  key={(p) => p.id}
+                >
                   {(preset) => {
                     const workers = () => resolveDiskTreeWorkers(preset().id, props.cpuCount);
                     const fillWidth = (): `${number}%` =>
                       `${Math.max(8, Math.round((workers() / Math.max(1, props.cpuCount)) * 100))}%`;
-                    const selected = () => diskTreeWorkerPreset() === preset().id;
+                    const selected = () =>
+                      resolveEffectiveDiskTreeWorkerPreset(
+                        diskTreeWorkerPreset(),
+                        props.cpuCount,
+                      ) === preset().id;
                     return (
                       <BaseButton
                         selected={selected()}

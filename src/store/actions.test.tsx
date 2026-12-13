@@ -1,8 +1,11 @@
 import { expect, test } from "nsh/test";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import {
+  getAvailableDiskTreeWorkerPresets,
   groupByForPath,
   reconcileKnownFolderShortcuts,
+  resolveDiskTreeWorkers,
+  resolveEffectiveDiskTreeWorkerPreset,
   setFolderGroupBy,
   setFolderSort,
   sortDirForPath,
@@ -513,5 +516,47 @@ test("invalidateFolderSizesForPaths clears mutated subtree and ancestors while k
     cleanupFolderSizeJobs();
     clearFolderSizeCache();
     FileSystem.deleteEntries([root]);
+  }
+});
+
+test("dynamically scales and deduplicates DiskTree worker presets across CPU core counts", () => {
+  expect(getAvailableDiskTreeWorkerPresets(1)).toEqual(["balanced"]);
+  expect(resolveDiskTreeWorkers("balanced", 1)).toBe(1);
+  expect(resolveEffectiveDiskTreeWorkerPreset("max", 1)).toBe("balanced");
+
+  expect(getAvailableDiskTreeWorkerPresets(2)).toEqual(["balanced", "max"]);
+  expect(resolveDiskTreeWorkers("balanced", 2)).toBe(1);
+  expect(resolveDiskTreeWorkers("max", 2)).toBe(2);
+  expect(resolveEffectiveDiskTreeWorkerPreset("aggressive", 2)).toBe("max");
+
+  expect(getAvailableDiskTreeWorkerPresets(3)).toEqual(["miser", "balanced", "max"]);
+  expect(getAvailableDiskTreeWorkerPresets(3).map((p) => resolveDiskTreeWorkers(p, 3))).toEqual([
+    1, 2, 3,
+  ]);
+
+  expect(getAvailableDiskTreeWorkerPresets(4)).toEqual(["miser", "balanced", "aggressive", "max"]);
+  expect(getAvailableDiskTreeWorkerPresets(4).map((p) => resolveDiskTreeWorkers(p, 4))).toEqual([
+    1, 2, 3, 4,
+  ]);
+
+  expect(getAvailableDiskTreeWorkerPresets(8).map((p) => resolveDiskTreeWorkers(p, 8))).toEqual([
+    1, 2, 4, 8,
+  ]);
+
+  expect(getAvailableDiskTreeWorkerPresets(16).map((p) => resolveDiskTreeWorkers(p, 16))).toEqual([
+    2, 4, 8, 16,
+  ]);
+
+  // Across every core count 1..32, visible presets must be strictly ascending and never exceed host CPUs.
+  for (let cpus = 1; cpus <= 32; cpus++) {
+    const presets = getAvailableDiskTreeWorkerPresets(cpus);
+    expect(presets.length).toBeGreaterThanOrEqual(1);
+    let prev = 0;
+    for (const p of presets) {
+      const w = resolveDiskTreeWorkers(p, cpus);
+      expect(w).toBeGreaterThan(prev);
+      expect(w).toBeLessThanOrEqual(cpus);
+      prev = w;
+    }
   }
 });

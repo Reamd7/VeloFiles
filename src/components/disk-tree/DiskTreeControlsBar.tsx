@@ -12,8 +12,10 @@ import {
   diskTreeShowHidden,
   diskTreeSort,
   diskTreeWorkerPreset,
+  getAvailableDiskTreeWorkerPresets,
   openNewTab,
   resolveDiskTreeWorkers,
+  resolveEffectiveDiskTreeWorkerPreset,
   setDiskTreeApparentSize,
   setDiskTreeDepth,
   setDiskTreeMetric,
@@ -49,6 +51,7 @@ export function DiskTreeControlsBar(props: {
   canStepUp: boolean;
   cpuCount: number;
   viewMode: DiskTreeViewMode;
+  busy?: boolean;
   onSelectViewMode: (mode: DiskTreeViewMode) => void;
   onGoParent: () => void;
   onDrill: (path: string) => void;
@@ -65,7 +68,7 @@ export function DiskTreeControlsBar(props: {
             accessibilityLabel={t("diskTree.upToParent")}
             tooltip={t("diskTree.parentFolder")}
             shortcut="Backspace"
-            disabled={!props.canStepUp}
+            disabled={!props.canStepUp || Boolean(props.busy)}
             onPress={props.onGoParent}
           />
           <Icon name="chart-pie" size={15} tone="primary" />
@@ -90,9 +93,10 @@ export function DiskTreeControlsBar(props: {
                       <Icon name="chevron-right" size={12} tone="muted" />
                     </If>
                     <BaseButton
+                      disabled={Boolean(props.busy)}
                       accessibilityLabel={t("addressBar.navigateTo", { label: crumb().name })}
                       onPress={() => props.onDrill(crumb().path)}
-                      class={`h-6 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-muted focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                      class={`h-6 flex-row items-center gap-1 rounded-(--radius) px-1.5 hover:bg-muted disabled:opacity-45 focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
                     >
                       <Text
                         class={`text-xs ${
@@ -131,6 +135,7 @@ export function DiskTreeControlsBar(props: {
             icon="refresh-cw"
             variant="outline"
             size="xs"
+            disabled={Boolean(props.busy)}
             tooltip={t("diskTree.rescanTooltip")}
             shortcut="F5"
             onPress={props.onRescan}
@@ -160,9 +165,10 @@ export function DiskTreeControlsBar(props: {
             <BaseButton
               testID="disk-tree-mode-analyzer"
               selected={props.viewMode === "analyzer"}
+              disabled={Boolean(props.busy)}
               accessibilityLabel={t("diskTree.viewAnalyzerA11y")}
               onPress={() => props.onSelectViewMode("analyzer")}
-              class={`h-6 flex-row items-center gap-1 rounded-sm px-2 focus-visible:outline-none ${
+              class={`h-6 flex-row items-center gap-1 rounded-sm px-2 disabled:opacity-45 focus-visible:outline-none ${
                 props.viewMode === "analyzer"
                   ? "bg-card shadow-2xs"
                   : "hover:bg-muted"
@@ -186,9 +192,10 @@ export function DiskTreeControlsBar(props: {
             <BaseButton
               testID="disk-tree-mode-duplicates"
               selected={props.viewMode === "duplicates"}
+              disabled={Boolean(props.busy)}
               accessibilityLabel={t("diskTree.viewDuplicatesA11y")}
               onPress={() => props.onSelectViewMode("duplicates")}
-              class={`h-6 flex-row items-center gap-1 rounded-sm px-2 focus-visible:outline-none ${
+              class={`h-6 flex-row items-center gap-1 rounded-sm px-2 disabled:opacity-45 focus-visible:outline-none ${
                 props.viewMode === "duplicates"
                   ? "bg-card shadow-2xs"
                   : "hover:bg-muted"
@@ -212,9 +219,10 @@ export function DiskTreeControlsBar(props: {
             <BaseButton
               testID="disk-tree-mode-health"
               selected={props.viewMode === "health"}
+              disabled={Boolean(props.busy)}
               accessibilityLabel={t("diskTree.viewHealthA11y")}
               onPress={() => props.onSelectViewMode("health")}
-              class={`h-6 flex-row items-center gap-1 rounded-sm px-2 focus-visible:outline-none ${
+              class={`h-6 flex-row items-center gap-1 rounded-sm px-2 disabled:opacity-45 focus-visible:outline-none ${
                 props.viewMode === "health"
                   ? "bg-card shadow-2xs"
                   : "hover:bg-muted"
@@ -245,9 +253,10 @@ export function DiskTreeControlsBar(props: {
                   {(opt) => (
                     <BaseButton
                       selected={diskTreeMetric() === opt().id}
+                      disabled={Boolean(props.busy)}
                       accessibilityLabel={t("diskTree.modeA11y", { label: opt().label() })}
                       onPress={() => setDiskTreeMetric(opt().id)}
-                      class={`h-6 items-center justify-center rounded-sm px-2.5 focus-visible:outline-none ${
+                      class={`h-6 items-center justify-center rounded-sm px-2.5 disabled:opacity-45 focus-visible:outline-none ${
                         diskTreeMetric() === opt().id
                           ? "bg-card shadow-2xs"
                           : "hover:bg-muted"
@@ -271,8 +280,9 @@ export function DiskTreeControlsBar(props: {
                 align="start"
                 trigger={
                   <BaseButton
+                    disabled={Boolean(props.busy)}
                     accessibilityLabel={t("diskTree.sortOrderA11y")}
-                    class={`h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                    class={`h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted disabled:opacity-40 focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
                   >
                     <Icon name="arrow-up-down" size={12} tone="muted" />
                     <Text class="text-xs text-foreground">
@@ -287,7 +297,9 @@ export function DiskTreeControlsBar(props: {
                     <MenuItem
                       label={sortMenuLabel(opt().id, diskTreeMetric())}
                       checked={diskTreeSort() === opt().id}
-                      onSelect={() => setDiskTreeSort(opt().id)}
+                      onSelect={() => {
+                        if (!props.busy) setDiskTreeSort(opt().id);
+                      }}
                     />
                   )}
                 </Each>
@@ -295,9 +307,10 @@ export function DiskTreeControlsBar(props: {
 
               <BaseButton
                 selected={diskTreeShowHidden()}
+                disabled={Boolean(props.busy)}
                 accessibilityLabel={t("diskTree.toggleHiddenA11y")}
                 onPress={() => setDiskTreeShowHidden(!diskTreeShowHidden())}
-                class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
+                class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border px-2 disabled:opacity-40 focus-visible:outline-none ${
                   diskTreeShowHidden()
                     ? "border-primary/40 bg-accent"
                     : "border-border bg-card hover:bg-muted"
@@ -313,9 +326,10 @@ export function DiskTreeControlsBar(props: {
 
               <BaseButton
                 selected={diskTreeApparentSize()}
+                disabled={Boolean(props.busy)}
                 accessibilityLabel={t("diskTree.toggleApparentA11y")}
                 onPress={() => setDiskTreeApparentSize(!diskTreeApparentSize())}
-                class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
+                class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border px-2 disabled:opacity-40 focus-visible:outline-none ${
                   diskTreeApparentSize()
                     ? "border-primary/40 bg-accent"
                     : "border-border bg-card hover:bg-muted"
@@ -343,7 +357,7 @@ export function DiskTreeControlsBar(props: {
                 size="xs"
                 accessibilityLabel={t("diskTree.decreaseDepthA11y")}
                 tooltip={t("diskTree.decreaseDepth")}
-                disabled={diskTreeDepth() <= 1}
+                disabled={diskTreeDepth() <= 1 || Boolean(props.busy)}
                 onPress={() => setDiskTreeDepth(diskTreeDepth() - 1)}
               />
               <IconButton
@@ -351,7 +365,7 @@ export function DiskTreeControlsBar(props: {
                 size="xs"
                 accessibilityLabel={t("diskTree.increaseDepthA11y")}
                 tooltip={t("diskTree.increaseDepth")}
-                disabled={diskTreeDepth() >= 3}
+                disabled={diskTreeDepth() >= 3 || Boolean(props.busy)}
                 onPress={() => setDiskTreeDepth(diskTreeDepth() + 1)}
               />
             </View>
@@ -361,13 +375,16 @@ export function DiskTreeControlsBar(props: {
             align="end"
             trigger={
               <BaseButton
+                disabled={Boolean(props.busy)}
                 accessibilityLabel={t("diskTree.workersA11y")}
-                class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted disabled:opacity-40 focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
               >
                 <Icon name="zap" size={12} tone="muted" />
                 <Text class="text-xs text-foreground tabular-nums">
                   {t("diskTree.workerShort", {
-                    preset: workerPresetLabel(diskTreeWorkerPreset()),
+                    preset: workerPresetLabel(
+                      resolveEffectiveDiskTreeWorkerPreset(diskTreeWorkerPreset(), props.cpuCount),
+                    ),
                     count: resolveDiskTreeWorkers(diskTreeWorkerPreset(), props.cpuCount),
                   })}
                 </Text>
@@ -384,9 +401,16 @@ export function DiskTreeControlsBar(props: {
               </Text>
             </View>
             <MenuSeparator />
-            <Each of={WORKER_PRESETS} key={(p) => p.id}>
+            <Each
+              of={WORKER_PRESETS.filter((p) =>
+                getAvailableDiskTreeWorkerPresets(props.cpuCount).includes(p.id),
+              )}
+              key={(p) => p.id}
+            >
               {(preset) => {
                 const count = () => resolveDiskTreeWorkers(preset().id, props.cpuCount);
+                const effective = () =>
+                  resolveEffectiveDiskTreeWorkerPreset(diskTreeWorkerPreset(), props.cpuCount);
                 return (
                   <MenuItem
                     label={preset().label()}
@@ -395,8 +419,10 @@ export function DiskTreeControlsBar(props: {
                         ? t("diskTree.workerCountOne")
                         : t("diskTree.workerCountMany", { count: count() })
                     }
-                    checked={diskTreeWorkerPreset() === preset().id}
-                    onSelect={() => setDiskTreeWorkerPreset(preset().id)}
+                    checked={effective() === preset().id}
+                    onSelect={() => {
+                      if (!props.busy) setDiskTreeWorkerPreset(preset().id);
+                    }}
                   />
                 );
               }}
