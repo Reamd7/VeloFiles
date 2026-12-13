@@ -5,6 +5,26 @@ All notable changes to **VeloFiles** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-12-13
+
+### Added
+- **DiskTree Duplicate Finder & Safe NTFS Hardlink Deduplication**: Added a 4-stage funnel duplicate scanner built on DiskTree's CSR Arena with OS inode hardlink collapsing, partial/full BLAKE3 hashing, smart keep policies, Last-Copy Guard, crash-safe 4-step NTFS hardlink merging (dual-side TOCTOU verification plus cloud/system/VCS/ADS guards), and lightweight live external-change detection with a Rescan banner.
+- **DiskTree Smart Space Health Analyzer**: Added instantaneous in-memory cleanup suggestions for regenerable developer build caches (`target`, `node_modules`, `.next`, `.vite`, `__pycache__`, etc.), old installers & disk images, already-extracted archives, and large crash dumps/stale logs, paired with a tri-state safe-selection checkbox and one-click Treemap drill-in.
+- **Column-Major List View (#10)**: Added a Windows File Explorer-style column-major **List** view alongside Details, Grid, and Columns views.
+- **SVG Image Rendering Across Previews & Thumbnails**: Added native SVG rendering in Quick Look, the Details pane, and Grid view thumbnails.
+- **Mouse Side-Button Navigation & `Ctrl + Wheel` View Cycling**: Added mouse Back/Forward side-button directory navigation and `Ctrl + Wheel` cycling across icon sizes and view modes.
+
+### Changed
+- **Parallel Win32 Folder-Size Scanning & Sibling Cache Preservation**: Parallelized Win32 folder-size traversal and preserved unaffected sibling directory caches across file mutations.
+- **Native Special Folder Icons, Hidden Item Dimming & Compact Update Indicator**: Rendered native Windows special folder icons, synced shortcut icon styles, dimmed hidden files and folders, and simplified the sidebar update indicator to an icon-only button.
+- **Dynamic DiskTree Worker Presets & Scan-Time Control Guards**: Dynamically adapted DiskTree scan worker presets to the host CPU core count without duplicate tiers, and disabled conflicting toolbar/threshold controls while scans or dedupe jobs run.
+
+### Fixed
+- **1:1 DPI-Sharp Multi-Tier Windows Shell Icons**: Extracted multi-tier Windows Shell icons for crisp 1:1 DPI rendering across all icon sizes.
+- **Relocated Windows User Folders via Known Folder API**: Resolved moved user folders (Desktop, Documents, Downloads, etc.) via the Windows Known Folder API with live refresh.
+- **Flicker-Free Quick Look File Stepping**: Eliminated dialog fade flicker and toolbar layout shift when stepping between adjacent files in Quick Look.
+- **Same-Folder Folder-Size Scan Stability**: Prevented same-folder updates from prematurely aborting in-progress folder-size scans.
+
 ## [0.4.2] - 2026-12-12
 
 ### Added

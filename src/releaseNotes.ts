@@ -206,6 +206,43 @@ export interface LocalizedBundledReleaseNotes {
 
 /** Bundled fallback changelog notes (EN + ZH) aligned with CHANGELOG.md when not read from disk. */
 export const BUNDLED_RELEASE_NOTES: Record<string, LocalizedBundledReleaseNotes> = {
+  "0.4.3": {
+    date: "2026-12-13",
+    en: `### Added
+- **DiskTree Duplicate Finder & Safe NTFS Hardlink Deduplication**: Added a 4-stage funnel duplicate scanner with OS inode hardlink collapsing, BLAKE3 hashing, Last-Copy Guard, crash-safe NTFS hardlink merging, and lightweight live external-change detection.
+- **DiskTree Smart Space Health Analyzer**: Added in-memory cleanup suggestions for dev build caches, old installers, already-extracted archives, and large crash dumps/logs with a tri-state safe-selection checkbox.
+- **Column-Major List View (#10)**: Added Windows Explorer-style column-major **List** view alongside Details, Grid, and Columns views.
+- **SVG Image Previews & Thumbnails**: Added native SVG rendering in Quick Look, the Details pane, and Grid thumbnails.
+- **Mouse Side-Button Navigation & \`Ctrl + Wheel\` Cycling**: Added mouse Back/Forward navigation and \`Ctrl + Wheel\` icon size / view mode cycling.
+
+### Changed
+- **Parallel Win32 Folder-Size Scanning & Sibling Cache**: Parallelized Win32 folder-size scans while preserving unaffected sibling caches on mutations.
+- **Native Special Folder Icons & Hidden Item Dimming**: Rendered native Windows special folder icons, synced shortcut icon styles, dimmed hidden items, and streamlined the sidebar update button.
+- **Dynamic DiskTree Worker Presets & Scan Guards**: Adapted scan worker presets dynamically to host CPU count and disabled conflicting controls while scans run.
+
+### Fixed
+- **1:1 DPI-Sharp Windows Shell Icons**: Extracted multi-tier Shell icons for crisp 1:1 DPI rendering across all icon sizes.
+- **Relocated Windows User Folders**: Resolved moved user folders via the Known Folder API with live refresh.
+- **Flicker-Free Quick Look Stepping**: Eliminated dialog fade flicker and toolbar shift when stepping between files.
+- **Folder-Size Scan Stability**: Kept in-progress folder-size scans alive across same-folder updates.`,
+    zh: `### Added
+- **DiskTree 重复文件查找与安全 NTFS 硬链接去重**：新增四阶段漏斗查重、OS inode 硬链接归并、BLAKE3 校验、主副本防误删、四步崩溃安全 NTFS 硬链接合并与轻量外部变动提醒。
+- **DiskTree 智能空间体检**：零额外遍历识别开发构建缓存、旧安装包、已解压原压缩包与大日志转储，支持「全选安全项」三态复选框与跳转树图核对。
+- **纵向优先「列表」视图（#10）**：新增对齐 Windows 资源管理器的纵向分列列表视图。
+- **全链路 SVG 图像预览与缩略图**：在 Quick Look、详细信息窗格与网格缩略图中原生渲染 SVG。
+- **鼠标侧键导航与 \`Ctrl + 滚轮\` 缩放视图**：支持鼠标前进/后退侧键导航及 \`Ctrl + 滚轮\` 切换图标尺寸与视图模式。
+
+### Changed
+- **文件夹大小多线程扫描与兄弟目录缓存**：升级为多线程 Win32 并行扫描，并在变更时保留兄弟目录缓存。
+- **原生特殊文件夹图标与隐藏项淡化**：渲染系统特殊文件夹原生图标、淡化隐藏文件/文件夹，并精简侧边栏更新入口为纯图标按钮。
+- **DiskTree 扫描线程动态适配与扫描期防误触**：按本机核数动态展示无重复线程档位，扫描与查重期间禁用冲突控件。
+
+### Fixed
+- **多档位高 DPI 清晰系统图标**：按多档位提取 Windows Shell 图标，实现各尺寸 1:1 DPI 锐利渲染。
+- **重定位用户目录解析**：通过 Windows Known Folder API 准确解析迁移后的用户目录并实时刷新。
+- **Quick Look 切图去闪烁**：消除快速预览左右切换文件时的弹窗闪烁与工具栏抖动。
+- **同目录文件夹大小扫描稳定性**：修复同目录刷新时误中断进行中文件夹大小扫描的问题。`,
+  },
   "0.4.2": {
     date: "2026-12-12",
     en: `### Added
