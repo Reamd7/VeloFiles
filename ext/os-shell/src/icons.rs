@@ -17,7 +17,46 @@ pub struct SystemIconResult {
     pub uri: Option<String>,
 }
 
-const MAX_PER_FILE_ICON_CACHE: usize = 256;
+const MAX_PER_FILE_ICON_CACHE: usize = 384;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IconSizeTier {
+    /// `SHIL_SMALL` (16dp * DPI: 16/20/24/32 px) — 1:1 pixel-aligned for 16dp rows & sidebar.
+    Small,
+    /// `SHIL_LARGE` (32dp * DPI: 32/40/48/64 px) — 1:1 pixel-aligned for 32dp icons.
+    Large,
+    /// `SHIL_EXTRALARGE` (48dp * DPI: 48/60/72/96 px) — 1:1 pixel-aligned for 48dp icons.
+    ExtraLarge,
+    /// `SHIL_JUMBO` (256x256 px) — crisp high-res for large/extra-large grid icons.
+    Jumbo,
+}
+
+impl IconSizeTier {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Small => "sm",
+            Self::Large => "md",
+            Self::ExtraLarge => "lg",
+            Self::Jumbo => "xl",
+        }
+    }
+}
+
+fn parse_tier_and_base(key: &str) -> (IconSizeTier, &str) {
+    if let Some(rest) = key.strip_prefix("sm:") {
+        (IconSizeTier::Small, rest)
+    } else if let Some(rest) = key.strip_prefix("md:") {
+        (IconSizeTier::Large, rest)
+    } else if let Some(rest) = key.strip_prefix("lg:") {
+        (IconSizeTier::ExtraLarge, rest)
+    } else if let Some(rest) = key.strip_prefix("xl:") {
+        (IconSizeTier::Jumbo, rest)
+    } else if key.starts_with("dir-sm:") {
+        (IconSizeTier::Small, key)
+    } else {
+        (IconSizeTier::Large, key)
+    }
+}
 
 fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
@@ -25,7 +64,8 @@ fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
 }
 
 fn is_per_entry_cache_key(key: &str) -> bool {
-    key.starts_with("file:") || key.starts_with("dir:") || key.starts_with("dir-sm:")
+    let (_, base) = parse_tier_and_base(key);
+    base.starts_with("file:") || base.starts_with("dir:") || base.starts_with("dir-sm:")
 }
 
 /// Releases cached per-file and per-folder icons (`file:*`, `dir:*`, `dir-sm:*`) while preserving
@@ -130,7 +170,7 @@ pub fn base64_encode(input: &[u8]) -> String {
 
 #[cfg(windows)]
 pub fn extract_system_icon(path: &str, is_dir: bool, extension: &str) -> Option<String> {
-    extract_system_icon_inner(path, is_dir, extension, false, false)
+    extract_system_icon_inner(path, is_dir, extension, false, IconSizeTier::Large)
 }
 
 #[cfg(windows)]
@@ -139,7 +179,7 @@ fn extract_system_icon_inner(
     is_dir: bool,
     extension: &str,
     custom_dir: bool,
-    small_icon: bool,
+    tier: IconSizeTier,
 ) -> Option<String> {
     let ext = extension.to_ascii_lowercase();
     let per_file = !is_dir
@@ -148,21 +188,18 @@ fn extract_system_icon_inner(
             "exe" | "ico" | "lnk" | "url" | "cur" | "scr" | "appref-ms"
         );
     let per_dir = is_dir && custom_dir && !path.is_empty();
-    let cache_key = if per_dir {
-        if small_icon {
-            format!("dir-sm:{}", path.to_ascii_lowercase())
-        } else {
-            format!("dir:{}", path.to_ascii_lowercase())
-        }
+    let base_key = if per_dir {
+        format!("dir:{}", path.to_ascii_lowercase())
     } else if is_dir {
         "__dir__".to_owned()
     } else if per_file {
-        format!("file:{path}")
+        format!("file:{}", path.to_ascii_lowercase())
     } else if ext.is_empty() {
         "__file__".to_owned()
     } else {
         format!("ext:{ext}")
     };
+    let cache_key = format!("{}:{base_key}", tier.prefix());
 
     if let Ok(cache) = icon_cache().lock() {
         if let Some(hit) = cache.get(&cache_key) {
@@ -170,7 +207,7 @@ fn extract_system_icon_inner(
         }
     }
 
-    let result = query_win32_icon(path, is_dir, &ext, per_file || per_dir, small_icon);
+    let result = query_win32_icon(path, is_dir, &ext, per_file || per_dir, tier);
     if let Ok(mut cache) = icon_cache().lock() {
         if per_file || per_dir {
             let per_entry_count = cache.keys().filter(|k| is_per_entry_cache_key(k)).count();
@@ -195,10 +232,10 @@ pub fn extract_system_icons_batch(requests: Vec<SystemIconRequest>) -> Vec<Syste
             });
             continue;
         }
-        let small_dir = req.is_dir && req.key.starts_with("dir-sm:");
-        let custom_dir = small_dir || (req.is_dir && req.key.starts_with("dir:"));
-        let uri =
-            extract_system_icon_inner(&req.path, req.is_dir, &req.extension, custom_dir, small_dir);
+        let (tier, base) = parse_tier_and_base(&req.key);
+        let custom_dir =
+            req.is_dir && (base.starts_with("dir:") || base.starts_with("dir-sm:"));
+        let uri = extract_system_icon_inner(&req.path, req.is_dir, &req.extension, custom_dir, tier);
         seen.insert(req.key.clone(), uri.clone());
         results.push(SystemIconResult { key: req.key, uri });
     }
@@ -216,18 +253,64 @@ pub fn extract_system_icons_batch(requests: Vec<SystemIconRequest>) -> Vec<Syste
         .collect()
 }
 
+/// Detects Windows `SHIL_JUMBO` (256x256) bitmaps where a legacy 32/48px icon was drawn
+/// into the top-left corner of an otherwise transparent 256x256 canvas.
+pub(crate) fn is_top_left_tucked_legacy_icon(width: u32, height: u32, rgba: &[u8]) -> bool {
+    if width < 128 || height < 128 || rgba.len() < (width as usize) * (height as usize) * 4 {
+        return false;
+    }
+    let mut max_x: u32 = 0;
+    let mut max_y: u32 = 0;
+    let mut has_opaque = false;
+    for y in 0..height {
+        let row = (y as usize) * (width as usize) * 4;
+        for x in 0..width {
+            let alpha = rgba[row + (x as usize) * 4 + 3];
+            if alpha > 8 {
+                has_opaque = true;
+                if x > max_x {
+                    max_x = x;
+                }
+                if y > max_y {
+                    max_y = y;
+                }
+            }
+        }
+    }
+    has_opaque && max_x < width / 2 && max_y < height / 2
+}
+
+#[cfg(windows)]
+fn extract_from_system_image_list(i_icon: i32, shil: u32) -> Option<(u32, u32, Vec<u8>)> {
+    use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
+    use windows::Win32::UI::Shell::SHGetImageList;
+    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
+    let image_list: IImageList = unsafe { SHGetImageList(shil as i32) }.ok()?;
+    let h_icon = unsafe { image_list.GetIcon(i_icon, ILD_TRANSPARENT.0) }.ok()?;
+    if h_icon.is_invalid() {
+        return None;
+    }
+    let extracted = extract_hicon_rgba(h_icon.0);
+    let _ = unsafe { DestroyIcon(h_icon) };
+    extracted
+}
+
 #[cfg(windows)]
 fn query_win32_icon(
     path: &str,
     is_dir: bool,
     ext: &str,
     per_file: bool,
-    small_icon: bool,
+    tier: IconSizeTier,
 ) -> Option<String> {
+    use windows::Win32::UI::Shell::{SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE, SHIL_SMALL};
+
     const SHGFI_ICON: u32 = 0x0000_0100;
     const SHGFI_LARGEICON: u32 = 0x0000_0000;
     const SHGFI_SMALLICON: u32 = 0x0000_0001;
     const SHGFI_USEFILEATTRIBUTES: u32 = 0x0000_0010;
+    const SHGFI_SYSICONINDEX: u32 = 0x0000_4000;
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
 
@@ -288,34 +371,30 @@ fn query_win32_icon(
         should_uninit: hr == 0 || hr == 1,
     };
 
-    // Only per-file executable/shortcut types (.exe, .lnk, .ico, ...) on local paths need to open
-    // the real file. UNC/WSL paths and regular extensions use SHGFI_USEFILEATTRIBUTES for instant
-    // registry-only lookup so offline network shares or WSL mounts never stall worker threads.
-    let size_flag = if small_icon {
-        SHGFI_SMALLICON
-    } else {
-        SHGFI_LARGEICON
-    };
+    // Only per-file executable/shortcut types (.exe, .lnk, .ico, ...) and custom-icon folders on
+    // local paths need to touch the filesystem. UNC/WSL paths and regular extensions use
+    // SHGFI_USEFILEATTRIBUTES for instant registry-only lookup.
     let is_unc_or_wsl = path.starts_with(r"\\") || path.starts_with("//");
-    let (query_path, attrs, flags) = if per_file && !is_unc_or_wsl && Path::new(path).exists() {
-        (path.replace('/', "\\"), 0, SHGFI_ICON | size_flag)
+    let (query_path, attrs, base_flags) = if per_file && !is_unc_or_wsl && Path::new(path).exists()
+    {
+        (path.replace('/', "\\"), 0, 0)
     } else if is_dir {
         (
             "folder".to_owned(),
             FILE_ATTRIBUTE_DIRECTORY,
-            SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
+            SHGFI_USEFILEATTRIBUTES,
         )
     } else if !ext.is_empty() {
         (
             format!("file.{ext}"),
             FILE_ATTRIBUTE_NORMAL,
-            SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
+            SHGFI_USEFILEATTRIBUTES,
         )
     } else {
         (
             "file".to_owned(),
             FILE_ATTRIBUTE_NORMAL,
-            SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
+            SHGFI_USEFILEATTRIBUTES,
         )
     };
 
@@ -327,21 +406,59 @@ fn query_win32_icon(
             attrs,
             &mut sfi,
             std::mem::size_of::<ShFileInfoW>() as u32,
-            flags,
+            base_flags | SHGFI_SYSICONINDEX,
         )
     };
-    if ok == 0 || sfi.h_icon.is_null() {
+    if ok != 0 {
+        let extracted = match tier {
+            IconSizeTier::Small => extract_from_system_image_list(sfi.i_icon, SHIL_SMALL),
+            IconSizeTier::Large => extract_from_system_image_list(sfi.i_icon, SHIL_LARGE),
+            IconSizeTier::ExtraLarge => extract_from_system_image_list(sfi.i_icon, SHIL_EXTRALARGE)
+                .or_else(|| extract_from_system_image_list(sfi.i_icon, SHIL_LARGE)),
+            IconSizeTier::Jumbo => extract_from_system_image_list(sfi.i_icon, SHIL_JUMBO)
+                .filter(|(w, h, rgba)| !is_top_left_tucked_legacy_icon(*w, *h, rgba))
+                .or_else(|| extract_from_system_image_list(sfi.i_icon, SHIL_EXTRALARGE))
+                .or_else(|| extract_from_system_image_list(sfi.i_icon, SHIL_LARGE)),
+        };
+        if let Some((w, h, rgba)) = extracted {
+            return Some(encode_rgba_to_png_data_uri(w, h, &rgba));
+        }
+    }
+
+    // Defensive fallback if SHGetImageList fails: request HICON directly via SHGetFileInfoW.
+    let size_flag = if matches!(tier, IconSizeTier::Small) {
+        SHGFI_SMALLICON
+    } else {
+        SHGFI_LARGEICON
+    };
+    let mut fallback_sfi: ShFileInfoW = unsafe { std::mem::zeroed() };
+    let fallback_ok = unsafe {
+        SHGetFileInfoW(
+            wide.as_ptr(),
+            attrs,
+            &mut fallback_sfi,
+            std::mem::size_of::<ShFileInfoW>() as u32,
+            base_flags | SHGFI_ICON | size_flag,
+        )
+    };
+    if fallback_ok == 0 || fallback_sfi.h_icon.is_null() {
         return None;
     }
 
-    let uri = hicon_to_png_data_uri(sfi.h_icon);
-    unsafe { DestroyIcon(sfi.h_icon) };
+    let uri = hicon_to_png_data_uri(fallback_sfi.h_icon);
+    unsafe { DestroyIcon(fallback_sfi.h_icon) };
     uri
 }
 
 /// Converts a Win32 `HICON` handle to a `data:image/png;base64,...` URI without destroying `h_icon`.
 #[cfg(windows)]
 pub fn hicon_to_png_data_uri(h_icon: *mut std::ffi::c_void) -> Option<String> {
+    let (width, height, rgba) = extract_hicon_rgba(h_icon)?;
+    Some(encode_rgba_to_png_data_uri(width, height, &rgba))
+}
+
+#[cfg(windows)]
+fn extract_hicon_rgba(h_icon: *mut std::ffi::c_void) -> Option<(u32, u32, Vec<u8>)> {
     if h_icon.is_null() {
         return None;
     }
@@ -516,7 +633,7 @@ pub fn hicon_to_png_data_uri(h_icon: *mut std::ffi::c_void) -> Option<String> {
         px.swap(0, 2);
     }
 
-    Some(encode_rgba_to_png_data_uri(width, height, &bgra))
+    Some((width, height, bgra))
 }
 
 #[cfg(not(windows))]

@@ -112,7 +112,7 @@ export function PropertiesDialog() {
             {/* Header */}
             <View class="flex-row items-center gap-3">
               <View class="size-12 items-center justify-center rounded-xl bg-muted/60">
-                <FileEntryIcon entry={entry()} size={28} />
+                <FileEntryIcon entry={entry()} size={32} />
               </View>
               <View class="flex-1 min-w-0 gap-1">
                 <Text class="select-text truncate text-sm font-semibold text-foreground">

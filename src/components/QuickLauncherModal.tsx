@@ -80,13 +80,13 @@ function LauncherItemIcon(props: { item: LauncherItem }) {
     if (!it.path) return null;
     const ext = (it.extension ?? "").toLowerCase();
     if (it.kind === "app" && (it.path.includes("\\") || it.path.includes("/"))) {
-      return resolveSystemIconByPathAsync(it.path, false, ext);
+      return resolveSystemIconByPathAsync(it.path, false, ext, false, 24);
     }
     if (
       (iconStyle() === "system" || (it.kind === "file" && LAUNCHER_PER_FILE_EXTS.has(ext))) &&
       (it.kind === "file" || it.kind === "folder")
     ) {
-      return resolveSystemIconByPathAsync(it.path, it.kind === "folder", ext);
+      return resolveSystemIconByPathAsync(it.path, it.kind === "folder", ext, false, 24);
     }
     return null;
   };

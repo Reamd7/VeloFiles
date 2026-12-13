@@ -261,7 +261,7 @@ export function ShelfPanel() {
                         }}
                         class="min-w-0 flex-1 flex-row items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring"
                       >
-                        <FileEntryIcon entry={item().entry} size={14} showGitBadge={false} />
+                        <FileEntryIcon entry={item().entry} size={16} showGitBadge={false} />
                         <TruncatedText
                           text={item().entry.name}
                           class="max-w-36 truncate text-xs font-medium text-foreground"

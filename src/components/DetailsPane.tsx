@@ -240,7 +240,7 @@ export function DetailsPane() {
                       when={previewImageSrc(entry()).length > 0 && !imageFailed()[entry().path]}
                       else={
                         <View class="size-16 items-center justify-center rounded-xl bg-muted/60">
-                          <FileEntryIcon entry={entry()} size={34} />
+                          <FileEntryIcon entry={entry()} size={32} />
                         </View>
                       }
                     >

@@ -144,9 +144,9 @@ export function QuickLookModal() {
       }
     }
     if (neighbors.length === 0) return;
-    prewarmSystemIconPaths(
-      neighbors.filter((n) => !parseArchiveViewPath(n.path)),
-    );
+    const localNeighbors = neighbors.filter((n) => !parseArchiveViewPath(n.path));
+    prewarmSystemIconPaths(localNeighbors, 16);
+    prewarmSystemIconPaths(localNeighbors, 48);
     for (const n of neighbors) {
       if (isSvgEntry(n) && !parseArchiveViewPath(n.path)) {
         void FilePreview.renderSvg(n.path, 1600).catch(() => {});
@@ -231,7 +231,7 @@ export function QuickLookModal() {
             <View class="h-12 flex-row items-center justify-between gap-3 border-b border-border bg-card px-4">
               <View class="flex-1 min-w-0 flex-row items-center gap-2 overflow-hidden">
                 <View class="shrink-0">
-                  <FileEntryIcon entry={entry()} size={18} />
+                  <FileEntryIcon entry={entry()} size={16} />
                 </View>
                 <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
                   {entry().name}
@@ -460,7 +460,7 @@ export function QuickLookModal() {
                                                   /* Folder / Binary summary card */
                                                   <View class="flex-1 items-center justify-center gap-4 p-8">
                                                     <View class="size-24 items-center justify-center rounded-2xl bg-card border border-border">
-                                                      <FileEntryIcon entry={entry()} size={52} />
+                                                      <FileEntryIcon entry={entry()} size={48} />
                                                     </View>
                                                     <View class="items-center gap-1">
                                                       <Text class="text-base font-semibold text-foreground">

@@ -140,7 +140,7 @@ export function SidebarQuickGrid(props: {
                               <FolderShortcutIcon
                                 path={cell().item.path}
                                 size={18}
-                                systemSize={20}
+                                systemSize={16}
                                 fallbackIcon={quickAccessIcon(cell().item.id ?? "folder")}
                                 fallbackTone={quickTone(cell().item.id)}
                               />

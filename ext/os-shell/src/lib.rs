@@ -525,22 +525,59 @@ mod tests {
             if let Ok(profile) = std::env::var("USERPROFILE") {
                 let pictures = format!(r"{profile}\Pictures");
                 if std::path::Path::new(&pictures).is_dir() {
-                    let custom = icons::extract_system_icons_batch(vec![SystemIconRequest {
-                        key: format!("dir:{}", pictures.to_ascii_lowercase()),
-                        path: pictures,
-                        is_dir: true,
-                        extension: String::new(),
-                    }]);
-                    assert_eq!(custom.len(), 1);
-                    assert!(
-                        custom[0]
-                            .uri
-                            .as_deref()
-                            .unwrap_or("")
-                            .starts_with("data:image/png;base64,iVBORw0KGgo")
-                    );
+                    let custom = icons::extract_system_icons_batch(vec![
+                        SystemIconRequest {
+                            key: format!("sm:dir:{}", pictures.to_ascii_lowercase()),
+                            path: pictures.clone(),
+                            is_dir: true,
+                            extension: String::new(),
+                        },
+                        SystemIconRequest {
+                            key: format!("md:dir:{}", pictures.to_ascii_lowercase()),
+                            path: pictures.clone(),
+                            is_dir: true,
+                            extension: String::new(),
+                        },
+                        SystemIconRequest {
+                            key: format!("lg:dir:{}", pictures.to_ascii_lowercase()),
+                            path: pictures.clone(),
+                            is_dir: true,
+                            extension: String::new(),
+                        },
+                        SystemIconRequest {
+                            key: format!("xl:dir:{}", pictures.to_ascii_lowercase()),
+                            path: pictures,
+                            is_dir: true,
+                            extension: String::new(),
+                        },
+                    ]);
+                    assert_eq!(custom.len(), 4);
+                    for item in &custom {
+                        assert!(
+                            item.uri
+                                .as_deref()
+                                .unwrap_or("")
+                                .starts_with("data:image/png;base64,iVBORw0KGgo")
+                        );
+                    }
+                    // Small (SHIL_SMALL) and Jumbo (SHIL_JUMBO) must produce distinct images.
+                    assert_ne!(custom[0].uri, custom[3].uri);
                 }
             }
+
+            // Verify top-left legacy icon detector catches 32x32 tucked in 256x256 canvas
+            // while accepting genuine 256x256 icons.
+            let mut legacy = vec![0u8; 256 * 256 * 4];
+            for y in 0..32usize {
+                for x in 0..32usize {
+                    legacy[(y * 256 + x) * 4 + 3] = 255;
+                }
+            }
+            assert!(icons::is_top_left_tucked_legacy_icon(256, 256, &legacy));
+
+            let mut full = vec![0u8; 256 * 256 * 4];
+            full[(200 * 256 + 200) * 4 + 3] = 255;
+            assert!(!icons::is_top_left_tucked_legacy_icon(256, 256, &full));
         }
     }
 

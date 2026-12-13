@@ -325,10 +325,7 @@ export function FileDetailsList(props: {
                               class="shrink-0 overflow-hidden flex-row items-center gap-2 pe-2"
                             >
                               <View class="w-4 shrink-0 items-center justify-center">
-                                <FileEntryIcon
-                                  entry={entry()}
-                                  size={compactView() ? 14 : 15}
-                                />
+                                <FileEntryIcon entry={entry()} size={16} />
                               </View>
                               <If
                                 when={renaming()}

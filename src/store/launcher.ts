@@ -95,7 +95,7 @@ function prewarmTopLauncherAppIcons() {
       .map((h) => ({ path: h.path, isDir: false, extension: h.extension }));
     if (paths.length > 0) {
       appIconsPrewarmed = true;
-      prewarmSystemIconPaths(paths);
+      prewarmSystemIconPaths(paths, 24);
     }
   } catch {
     // ignore

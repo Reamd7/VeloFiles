@@ -10,7 +10,7 @@ import { GitStatusBadgeOverlay } from "./GitStatusBadge";
 
 // Client-side cache so repeated rows of the same extension never cross FFI twice.
 const jsIconCache = new Map<string, string | null>();
-const MAX_PER_FILE_JS_ICON_CACHE = 256;
+const MAX_PER_FILE_JS_ICON_CACHE = 384;
 let perFileCachedCount = 0;
 // Per-key reactive signals only for icons currently being fetched asynchronously;
 // removed once resolved so warm rows pay zero signal/subscription overhead.
@@ -18,8 +18,37 @@ const pendingSignals = new Map<string, Signal<number>>();
 const queuedRequests = new Map<string, SystemIconRequest>();
 const inFlightKeys = new Set<string>();
 
+type IconSizeTier = "sm" | "md" | "lg" | "xl";
+
+/**
+ * Maps a logical dp icon size to the matching Windows `SHGetImageList` tier:
+ * - `sm` (<= 22dp): `SHIL_SMALL` (16dp * DPI — 1:1 pixel-aligned for 16dp rows & sidebar)
+ * - `md` (23..36dp): `SHIL_LARGE` (32dp * DPI — 1:1 pixel-aligned for 32dp icons)
+ * - `lg` (37..56dp): `SHIL_EXTRALARGE` (48dp * DPI — 1:1 pixel-aligned for 48dp icons)
+ * - `xl` (> 56dp): `SHIL_JUMBO` (256px — crisp high-res for large/extra-large grid icons)
+ */
+function iconTierForSize(size: number): IconSizeTier {
+  if (size <= 22) return "sm";
+  if (size <= 36) return "md";
+  if (size <= 56) return "lg";
+  return "xl";
+}
+
+function stripIconTierPrefix(key: string): string {
+  if (
+    key.startsWith("sm:") ||
+    key.startsWith("md:") ||
+    key.startsWith("lg:") ||
+    key.startsWith("xl:")
+  ) {
+    return key.slice(3);
+  }
+  return key;
+}
+
 function isPerEntryJsIconKey(key: string): boolean {
-  return key.startsWith("file:") || key.startsWith("dir:") || key.startsWith("dir-sm:");
+  const base = stripIconTierPrefix(key);
+  return base.startsWith("file:") || base.startsWith("dir:") || base.startsWith("dir-sm:");
 }
 
 function setJsIconCache(key: string, uri: string | null) {
@@ -55,7 +84,7 @@ function iconCacheKeyForParts(
   isDir: boolean,
   extension: string,
   hasCustomIcon?: boolean | null,
-  smallDirIcon?: boolean,
+  size = 16,
 ): { key: string; isPerFile: boolean } | null {
   const ext = extension.toLowerCase();
   const isPerFile = !isDir && PER_FILE_EXTS.has(ext);
@@ -69,8 +98,9 @@ function iconCacheKeyForParts(
     !isArchiveView(path) &&
     !path.startsWith("\\\\") &&
     !path.startsWith("//");
-  const key = isCustomDir
-    ? `${smallDirIcon ? "dir-sm" : "dir"}:${path.toLowerCase()}`
+  const tier = iconTierForSize(size);
+  const baseKey = isCustomDir
+    ? `dir:${path.toLowerCase()}`
     : isDir
       ? "__dir__"
       : isPerFile
@@ -78,20 +108,7 @@ function iconCacheKeyForParts(
         : ext
           ? `ext:${ext}`
           : "__file__";
-  return { key, isPerFile: isPerFile || isCustomDir };
-}
-
-function iconCacheKey(
-  entry: FileEntry,
-  smallDirIcon?: boolean,
-): { key: string; isPerFile: boolean } | null {
-  return iconCacheKeyForParts(
-    entry.path,
-    entry.isDir,
-    entry.extension,
-    entry.hasCustomIcon,
-    smallDirIcon,
-  );
+  return { key: `${tier}:${baseKey}`, isPerFile: isPerFile || isCustomDir };
 }
 
 function scheduleBatchFlush() {
@@ -182,21 +199,22 @@ export function prewarmCommonSystemIcons() {
     "json",
     "md",
   ];
-  enqueueIconRequest("__dir__", "", true, "");
-  enqueueIconRequest("__file__", "", false, "");
+  enqueueIconRequest("sm:__dir__", "", true, "");
+  enqueueIconRequest("sm:__file__", "", false, "");
   for (const ext of commonExts) {
-    enqueueIconRequest(`ext:${ext}`, "", false, ext);
+    enqueueIconRequest(`sm:ext:${ext}`, "", false, ext);
   }
 }
 
 /** Background-warms a list of file/app paths (e.g. top Quick Launcher apps) without blocking UI. */
 export function prewarmSystemIconPaths(
   items: { path: string; isDir?: boolean; extension: string; hasCustomIcon?: boolean | null }[],
+  size = 16,
 ) {
   for (const it of items) {
     if (!it.path) continue;
     const isDir = Boolean(it.isDir);
-    const info = iconCacheKeyForParts(it.path, isDir, it.extension, it.hasCustomIcon);
+    const info = iconCacheKeyForParts(it.path, isDir, it.extension, it.hasCustomIcon, size);
     if (!info) continue;
     enqueueIconRequest(info.key, it.path, isDir, it.extension);
   }
@@ -212,9 +230,9 @@ export function resolveSystemIconByPathAsync(
   isDir: boolean,
   extension: string,
   hasCustomIcon?: boolean | null,
-  smallDirIcon?: boolean,
+  size = 16,
 ): string | null {
-  const info = iconCacheKeyForParts(path, isDir, extension, hasCustomIcon, smallDirIcon);
+  const info = iconCacheKeyForParts(path, isDir, extension, hasCustomIcon, size);
   if (!info) return null;
   const { key } = info;
   if (jsIconCache.has(key)) {
@@ -232,14 +250,12 @@ export function resolveSystemIconByPathAsync(
 }
 
 function resolveSystemIconAsync(entry: FileEntry, size: number): string | null {
-  // Windows 11 uses borderless standalone glyphs for 16px-20px small icons (Details rows, Sidebar)
-  // and folder-backed icons for 32px+ large icons (Grid view, Quick Look).
   return resolveSystemIconByPathAsync(
     entry.path,
     entry.isDir,
     entry.extension,
     entry.hasCustomIcon,
-    size <= 22,
+    size,
   );
 }
 
@@ -309,7 +325,7 @@ export function FolderShortcutIcon(props: {
   const boxSize = () => props.systemSize ?? lucideSize();
   const sysUri = () => {
     if (iconStyle() !== "system" || !props.path) return null;
-    return resolveSystemIconByPathAsync(props.path, true, "", true, boxSize() <= 22);
+    return resolveSystemIconByPathAsync(props.path, true, "", true, boxSize());
   };
 
   return (

@@ -128,7 +128,7 @@ function AncestorColumn(props: {
                   compactView() ? "h-6" : "h-7"
                 } flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-muted active:bg-accent selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.hoverWash}`}
               >
-                <FileEntryIcon entry={entry()} size={compactView() ? 14 : 15} />
+                <FileEntryIcon entry={entry()} size={16} />
                 <TruncatedText
                   text={displayEntryName(entry(), showFileExtensions())}
                   tooltipText={entry().name}
@@ -264,7 +264,7 @@ function ActiveColumn(props: { pane: PaneId; label: string }) {
                   isCut(entry().path) ? "opacity-50" : ""
                 } ${MOTION_CLASSES.hoverWash}`}
               >
-                <FileEntryIcon entry={entry()} size={compactView() ? 14 : 15} />
+                <FileEntryIcon entry={entry()} size={16} />
                 <If
                   when={renaming()}
                   else={

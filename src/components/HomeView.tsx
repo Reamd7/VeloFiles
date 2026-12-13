@@ -88,7 +88,7 @@ export function HomeView(props: { pane: PaneId }) {
                   <FolderShortcutIcon
                     path={item().path}
                     size={24}
-                    systemSize={26}
+                    systemSize={32}
                     fallbackIcon={quickAccessIcon(item().id ?? "folder")}
                     fallbackTone={favoriteTone(item().id ?? "folder")}
                   />
@@ -117,7 +117,7 @@ export function HomeView(props: { pane: PaneId }) {
                       <FolderShortcutIcon
                         path={fav().path}
                         size={24}
-                        systemSize={26}
+                        systemSize={32}
                         fallbackIcon={quickAccessIcon(fav().id ?? "folder")}
                         fallbackTone={favoriteTone(fav().id ?? "folder")}
                       />
