@@ -139,6 +139,8 @@ interface SavedPrefs {
   fontSize?: number;
   windowBackdrop?: WindowBackdropPreference;
   quickGrid?: FavoriteFolder[];
+  quickGridCustomized?: boolean;
+  knownFoldersMigrated?: boolean;
   favorites?: FavoriteFolder[];
   quickSearchEnabled?: boolean;
   globalHotkeyEnabled?: boolean;
@@ -182,11 +184,89 @@ interface SavedPrefs {
   detailsColumns?: Partial<DetailsColumnWidths>;
 }
 
+const KNOWN_USER_FOLDER_IDS = new Set([
+  "desktop",
+  "downloads",
+  "documents",
+  "pictures",
+  "music",
+  "videos",
+]);
+
 function defaultQuickGrid(): FavoriteFolder[] {
   return FileSystem.quickAccess()
     .filter((i) => i.id !== "home")
     .slice(0, 6)
     .map((i) => ({ id: i.id, label: i.label, path: i.path }));
+}
+
+/**
+ * Keeps persisted sidebar known-folder shortcuts (`desktop`, `downloads`, `documents`,
+ * `pictures`, `music`, `videos`) aligned with Windows' current Known Folder locations
+ * (e.g. after relocating folders to D:\ or OneDrive). Also performs a one-time backfill
+ * for legacy un-customized configs that missed relocated folders before Known Folder support.
+ */
+export function reconcileKnownFolderShortcuts(
+  grid: readonly FavoriteFolder[],
+  favorites: readonly FavoriteFolder[],
+  quickAccess: readonly { id: string; label: string; path: string }[],
+  options: { quickGridCustomized: boolean; knownFoldersMigrated: boolean },
+): {
+  grid: FavoriteFolder[];
+  favorites: FavoriteFolder[];
+  changed: boolean;
+  knownFoldersMigrated: boolean;
+} {
+  const knownById = new Map<string, { id: string; label: string; path: string }>();
+  const orderedKnown: { id: string; label: string; path: string }[] = [];
+  for (const item of quickAccess) {
+    if (KNOWN_USER_FOLDER_IDS.has(item.id) && item.path) {
+      knownById.set(item.id, item);
+      orderedKnown.push(item);
+    }
+  }
+
+  let changed = false;
+  const syncList = (items: readonly FavoriteFolder[]): FavoriteFolder[] =>
+    items.map((item) => {
+      if (!item.id) return item;
+      const latest = knownById.get(item.id);
+      if (!latest) return item;
+      if (normalizeFavPath(item.path) !== normalizeFavPath(latest.path)) {
+        changed = true;
+        return { ...item, path: latest.path };
+      }
+      return item;
+    });
+
+  const nextGrid = syncList(grid);
+  const nextFavorites = syncList(favorites);
+  let migrated = options.knownFoldersMigrated;
+
+  if (!options.quickGridCustomized && !migrated && orderedKnown.length > 0) {
+    migrated = true;
+    changed = true;
+    const existingIds = new Set<string>();
+    const existingPaths = new Set<string>();
+    for (const item of [...nextGrid, ...nextFavorites]) {
+      if (item.id) existingIds.add(item.id);
+      existingPaths.add(normalizeFavPath(item.path));
+    }
+    const missing = orderedKnown.filter(
+      (item) => !existingIds.has(item.id) && !existingPaths.has(normalizeFavPath(item.path)),
+    );
+    for (const item of missing) {
+      if (nextGrid.length >= 6) break;
+      nextGrid.push({ id: item.id, label: item.label, path: item.path });
+    }
+  }
+
+  return {
+    grid: nextGrid,
+    favorites: nextFavorites,
+    changed,
+    knownFoldersMigrated: migrated,
+  };
 }
 
 const DEFAULT_VIEW_MODE: "details" = "details";
@@ -216,6 +296,8 @@ const _systemFontsLoading = signal(false);
 const _systemFontsLoaded = signal(false);
 const _windowBackdrop = signal<WindowBackdropPreference>("window");
 const _quickGridItems = signal<FavoriteFolder[]>(defaultQuickGrid());
+const _quickGridCustomized = signal(false);
+const _knownFoldersMigrated = signal(true);
 const _customFavorites = signal<FavoriteFolder[]>([]);
 const _quickAccessSyncStatus = signal<string>("");
 const _quickAccessSyncing = signal(false);
@@ -449,6 +531,8 @@ function persistPrefs() {
     fontSize: _fontSizePref(),
     windowBackdrop: _windowBackdrop(),
     quickGrid: _quickGridItems(),
+    quickGridCustomized: _quickGridCustomized(),
+    knownFoldersMigrated: _knownFoldersMigrated(),
     favorites: _customFavorites(),
     quickSearchEnabled: _quickSearchEnabled(),
     globalHotkeyEnabled: _globalHotkeyEnabled(),
@@ -548,25 +632,55 @@ export const prefsHydrated: Promise<void> = Storage.getItem(PREFS_KEY)
       ) {
         _windowBackdrop.set(saved.windowBackdrop);
       }
+      let hydratedGrid: FavoriteFolder[] | null = null;
+      let hydratedFavorites: FavoriteFolder[] | null = null;
+      if (typeof saved.quickGridCustomized === "boolean") {
+        _quickGridCustomized.set(saved.quickGridCustomized);
+      }
+      if (typeof saved.knownFoldersMigrated === "boolean") {
+        _knownFoldersMigrated.set(saved.knownFoldersMigrated);
+      } else if (Array.isArray(saved.quickGrid)) {
+        // Legacy prefs file created before Windows Known Folder resolution.
+        _knownFoldersMigrated.set(false);
+      }
       if (Array.isArray(saved.quickGrid)) {
-        const cleanGrid = saved.quickGrid.filter(
+        hydratedGrid = saved.quickGrid.filter(
           (f): f is FavoriteFolder =>
             typeof f?.path === "string" &&
             f.path.length > 0 &&
             typeof f?.label === "string" &&
             f.label.length > 0,
         );
-        _quickGridItems.set(cleanGrid);
       }
       if (Array.isArray(saved.favorites)) {
-        const clean = saved.favorites.filter(
+        hydratedFavorites = saved.favorites.filter(
           (f): f is FavoriteFolder =>
             typeof f?.path === "string" &&
             f.path.length > 0 &&
             typeof f?.label === "string" &&
             f.label.length > 0,
         );
-        _customFavorites.set(clean);
+      }
+      if (hydratedGrid !== null || hydratedFavorites !== null) {
+        const reconciled = reconcileKnownFolderShortcuts(
+          hydratedGrid ?? _quickGridItems(),
+          hydratedFavorites ?? _customFavorites(),
+          FileSystem.quickAccess(),
+          {
+            quickGridCustomized: _quickGridCustomized(),
+            knownFoldersMigrated: _knownFoldersMigrated(),
+          },
+        );
+        if (hydratedGrid !== null || reconciled.changed) {
+          _quickGridItems.set(reconciled.grid);
+        }
+        if (hydratedFavorites !== null || reconciled.changed) {
+          _customFavorites.set(reconciled.favorites);
+        }
+        _knownFoldersMigrated.set(reconciled.knownFoldersMigrated);
+        if (reconciled.changed) {
+          persistPrefs();
+        }
       }
       if (typeof saved.quickSearchEnabled === "boolean") {
         _quickSearchEnabled.set(saved.quickSearchEnabled);
@@ -975,6 +1089,51 @@ export const diskTreeApparentSize = () => _diskTreeApparentSize();
 export const diskTreeDepth = () => _diskTreeDepth();
 export const diskTreeWorkerPreset = () => _diskTreeWorkerPreset();
 
+/**
+ * Re-queries Windows Known Folders (`FileSystem.quickAccess()`) at runtime and updates any
+ * relocated system folder paths in the Sidebar quick grid and Favorites without requiring restart.
+ */
+export function refreshKnownFolderShortcuts(): boolean {
+  try {
+    const latest = FileSystem.quickAccess();
+    _cachedDownloadsKey = null;
+    const reconciled = reconcileKnownFolderShortcuts(
+      _quickGridItems(),
+      _customFavorites(),
+      latest,
+      {
+        quickGridCustomized: true,
+        knownFoldersMigrated: true,
+      },
+    );
+    if (!reconciled.changed) return false;
+    batch(() => {
+      _quickGridItems.set(reconciled.grid);
+      _customFavorites.set(reconciled.favorites);
+    });
+    persistPrefs();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the latest target path when clicking a Sidebar/Home shortcut. For Windows known user
+ * folders (`desktop`, `downloads`, `documents`, `pictures`, `music`, `videos`), refreshes live
+ * from the OS first so relocating or restoring defaults takes effect immediately without restart.
+ */
+export function resolveShortcutNavigationPath(item: FavoriteFolder): string {
+  if (!item.id || !KNOWN_USER_FOLDER_IDS.has(item.id)) {
+    return item.path;
+  }
+  refreshKnownFolderShortcuts();
+  const match =
+    _quickGridItems().find((f) => f.id === item.id) ??
+    _customFavorites().find((f) => f.id === item.id);
+  return match?.path || item.path;
+}
+
 /** Moves or reorders a shortcut within or between the top Icon Grid and the Favorites list. */
 export function moveSidebarShortcut(
   sourceZone: ShortcutZone,
@@ -995,6 +1154,7 @@ export function moveSidebarShortcut(
     srcList.splice(clamped, 0, moved);
     if (sourceZone === "grid") {
       _quickGridItems.set(srcList);
+      _quickGridCustomized.set(true);
     } else {
       _customFavorites.set(srcList);
     }
@@ -1005,6 +1165,7 @@ export function moveSidebarShortcut(
     const clamped = Math.max(0, Math.min(targetIndex, dstList.length));
     dstList.splice(clamped, 0, moved);
     batch(() => {
+      _quickGridCustomized.set(true);
       if (sourceZone === "grid") {
         _quickGridItems.set(srcList);
         _customFavorites.set(dstList);

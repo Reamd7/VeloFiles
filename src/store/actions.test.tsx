@@ -2,6 +2,7 @@ import { expect, test } from "nsh/test";
 import { FileSystem, type FileEntry } from "explorer-fs";
 import {
   groupByForPath,
+  reconcileKnownFolderShortcuts,
   setFolderGroupBy,
   setFolderSort,
   sortDirForPath,
@@ -392,4 +393,62 @@ test("prunes missing local paths when opening a tag view and clears descendant t
     clearTagsOnPaths([liveFile, goneFile, childFile, uncPath]);
     FileSystem.deleteEntries([root]);
   }
+});
+
+test("reconcileKnownFolderShortcuts updates relocated Windows user folders and backfills legacy configs once", () => {
+  const latestQuickAccess = [
+    { id: "home", label: "Home", path: "C:\\Users\\alice" },
+    { id: "desktop", label: "Desktop", path: "D:\\UserData\\Desktop" },
+    { id: "downloads", label: "Downloads", path: "D:\\UserData\\Downloads" },
+    { id: "documents", label: "Documents", path: "E:\\OneDrive\\Documents" },
+    { id: "pictures", label: "Pictures", path: "D:\\UserData\\Pictures" },
+    { id: "music", label: "Music", path: "C:\\Users\\alice\\Music" },
+    { id: "videos", label: "Videos", path: "D:\\UserData\\Videos" },
+  ];
+
+  // Legacy un-customized config: stale C:\ paths + missing relocated folders -> syncs paths AND backfills missing ones
+  const legacy = reconcileKnownFolderShortcuts(
+    [
+      { id: "desktop", label: "Desktop", path: "C:\\Users\\alice\\Desktop" },
+      { id: "music", label: "Music", path: "C:\\Users\\alice\\Music" },
+    ],
+    [
+      { id: "documents", label: "Documents", path: "C:\\Users\\alice\\Documents" },
+      { label: "Projects", path: "F:\\repos" },
+    ],
+    latestQuickAccess,
+    { quickGridCustomized: false, knownFoldersMigrated: false },
+  );
+
+  expect(legacy.changed).toBe(true);
+  expect(legacy.knownFoldersMigrated).toBe(true);
+  expect(legacy.grid.find((i) => i.id === "desktop")?.path).toBe("D:\\UserData\\Desktop");
+  expect(legacy.grid.find((i) => i.id === "downloads")?.path).toBe("D:\\UserData\\Downloads");
+  expect(legacy.grid.find((i) => i.id === "pictures")?.path).toBe("D:\\UserData\\Pictures");
+  expect(legacy.grid.find((i) => i.id === "videos")?.path).toBe("D:\\UserData\\Videos");
+  // Documents already lives in favorites -> its path is updated there and NOT duplicated into grid
+  expect(legacy.grid.some((i) => i.id === "documents")).toBe(false);
+  expect(legacy.favorites.find((i) => i.id === "documents")?.path).toBe("E:\\OneDrive\\Documents");
+  expect(legacy.favorites.find((i) => i.path === "F:\\repos")?.label).toBe("Projects");
+
+  // Customized config: updates relocated path for remaining items, but never re-adds user-removed items
+  const customized = reconcileKnownFolderShortcuts(
+    [{ id: "downloads", label: "Downloads", path: "C:\\Users\\alice\\Downloads" }],
+    [],
+    latestQuickAccess,
+    { quickGridCustomized: true, knownFoldersMigrated: true },
+  );
+  expect(customized.changed).toBe(true);
+  expect(customized.grid).toEqual([
+    { id: "downloads", label: "Downloads", path: "D:\\UserData\\Downloads" },
+  ]);
+
+  // Already up-to-date config produces no redundant writes
+  const noop = reconcileKnownFolderShortcuts(
+    customized.grid,
+    [],
+    latestQuickAccess,
+    { quickGridCustomized: true, knownFoldersMigrated: true },
+  );
+  expect(noop.changed).toBe(false);
 });

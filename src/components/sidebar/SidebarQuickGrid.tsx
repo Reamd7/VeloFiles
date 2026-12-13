@@ -12,6 +12,7 @@ import {
   navigate,
   openNewTab,
   quickGridItems,
+  resolveShortcutNavigationPath,
   setKeyboardZone,
   type FavoriteFolder,
 } from "../../store";
@@ -118,10 +119,11 @@ export function SidebarQuickGrid(props: {
                                 cell().item.label,
                               )}
                               onPress={() => {
+                                const targetPath = resolveShortcutNavigationPath(cell().item);
                                 batch(() => {
-                                  props.onFocusShortcut(cell().item.path);
+                                  props.onFocusShortcut(targetPath);
                                   setKeyboardZone("sidebar-grid");
-                                  navigate(cell().item.path, undefined, { keepZone: true });
+                                  navigate(targetPath, undefined, { keepZone: true });
                                 });
                               }}
                               class={`w-full items-center justify-center gap-1 rounded-(--radius) border py-2 focus-visible:outline-none ${
@@ -148,12 +150,12 @@ export function SidebarQuickGrid(props: {
                           <MenuItem
                             label={t("common.open")}
                             icon="folder"
-                            onSelect={() => navigate(cell().item.path)}
+                            onSelect={() => navigate(resolveShortcutNavigationPath(cell().item))}
                           />
                           <MenuItem
                             label={t("common.openInNewTab")}
                             icon="plus"
-                            onSelect={() => openNewTab(cell().item.path)}
+                            onSelect={() => openNewTab(resolveShortcutNavigationPath(cell().item))}
                           />
                           <MenuSeparator />
                           <MenuItem

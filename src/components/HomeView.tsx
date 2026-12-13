@@ -13,6 +13,7 @@ import {
   recentPaths,
   refreshGlobalDrives,
   removeFavorite,
+  resolveShortcutNavigationPath,
   setActivePane,
   type PaneId,
 } from "../store";
@@ -79,7 +80,7 @@ export function HomeView(props: { pane: PaneId }) {
                   accessibilityLabel={t("home.openItem", { label: itemLabel() })}
                   onPress={() => {
                     setActivePane(props.pane);
-                    navigate(item().path, props.pane);
+                    navigate(resolveShortcutNavigationPath(item()), props.pane);
                   }}
                   class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
                 >
@@ -106,7 +107,7 @@ export function HomeView(props: { pane: PaneId }) {
                       accessibilityLabel={t("home.openFavorite", { label: favLabel() })}
                       onPress={() => {
                         setActivePane(props.pane);
-                        navigate(fav().path, props.pane);
+                        navigate(resolveShortcutNavigationPath(fav()), props.pane);
                       }}
                       class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
                     >
@@ -122,13 +123,13 @@ export function HomeView(props: { pane: PaneId }) {
                     icon="folder"
                     onSelect={() => {
                       setActivePane(props.pane);
-                      navigate(fav().path, props.pane);
+                      navigate(resolveShortcutNavigationPath(fav()), props.pane);
                     }}
                   />
                   <MenuItem
                     label={t("common.openInNewTab")}
                     icon="plus"
-                    onSelect={() => openNewTab(fav().path)}
+                    onSelect={() => openNewTab(resolveShortcutNavigationPath(fav()))}
                   />
                   <MenuSeparator />
                   <MenuItem

@@ -8,9 +8,30 @@ use crate::types::{
     TransferPair, TransferResult,
 };
 
+#[cfg(windows)]
+fn resolve_known_folder(folder_id: &windows::core::GUID) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+
+    let pwstr = unsafe { SHGetKnownFolderPath(folder_id, KF_FLAG_DEFAULT, None) }.ok()?;
+    let path_str = unsafe { pwstr.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(pwstr.0.cast())) };
+    let trimmed = path_str?.trim().to_owned();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(trimmed))
+    }
+}
+
 pub fn resolve_home_dir() -> PathBuf {
     #[cfg(windows)]
     {
+        if let Some(profile) = resolve_known_folder(&windows::Win32::UI::Shell::FOLDERID_Profile) {
+            if profile.is_dir() {
+                return profile;
+            }
+        }
         if let Ok(profile) = std::env::var("USERPROFILE") {
             return PathBuf::from(profile);
         }
@@ -29,6 +50,46 @@ pub fn quick_access() -> Vec<QuickAccessItem> {
         path: home.to_string_lossy().into_owned(),
     }];
 
+    #[cfg(windows)]
+    let resolve_user_folder = |id: &str, fallback_sub: &str| -> Option<PathBuf> {
+        use windows::Win32::UI::Shell::{
+            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
+            FOLDERID_Pictures, FOLDERID_Videos,
+        };
+        let folder_id = match id {
+            "desktop" => Some(&FOLDERID_Desktop),
+            "downloads" => Some(&FOLDERID_Downloads),
+            "documents" => Some(&FOLDERID_Documents),
+            "pictures" => Some(&FOLDERID_Pictures),
+            "music" => Some(&FOLDERID_Music),
+            "videos" => Some(&FOLDERID_Videos),
+            _ => None,
+        };
+        if let Some(guid) = folder_id {
+            if let Some(known) = resolve_known_folder(guid) {
+                if known.is_dir() {
+                    return Some(known);
+                }
+            }
+        }
+        let fallback = home.join(fallback_sub);
+        if fallback.is_dir() {
+            Some(fallback)
+        } else {
+            None
+        }
+    };
+
+    #[cfg(not(windows))]
+    let resolve_user_folder = |_id: &str, fallback_sub: &str| -> Option<PathBuf> {
+        let fallback = home.join(fallback_sub);
+        if fallback.is_dir() {
+            Some(fallback)
+        } else {
+            None
+        }
+    };
+
     let candidates = [
         ("desktop", "Desktop", "Desktop"),
         ("downloads", "Downloads", "Downloads"),
@@ -38,8 +99,7 @@ pub fn quick_access() -> Vec<QuickAccessItem> {
         ("videos", "Videos", "Videos"),
     ];
     for (id, label, sub) in candidates {
-        let p = home.join(sub);
-        if p.is_dir() {
+        if let Some(p) = resolve_user_folder(id, sub) {
             items.push(QuickAccessItem {
                 id: id.to_owned(),
                 label: label.to_owned(),

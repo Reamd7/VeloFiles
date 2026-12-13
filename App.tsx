@@ -79,6 +79,7 @@ import {
   propertiesEntry,
   quickLookEntry,
   quickSearchEnabled,
+  refreshKnownFolderShortcuts,
   registerTabsStore,
   registerWindowActionUi,
   registerWorkspaceDropRef,
@@ -388,6 +389,7 @@ function ExplorerWindow(props: { spec: ExplorerWindowSpec; onQuitRequested: () =
       onFocusChange={(e) => {
         if (e.focused) {
           setFocusedWindowId(spec.id);
+          refreshKnownFolderShortcuts();
           bumpGitRefreshSeq();
         }
       }}

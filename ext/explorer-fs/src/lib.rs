@@ -2217,4 +2217,20 @@ mod tests {
 
         fs::remove_dir_all(&root).unwrap();
     }
+
+    #[test]
+    fn quick_access_resolves_valid_existing_known_folders() {
+        let items = ops::quick_access();
+        assert!(!items.is_empty());
+        assert_eq!(items[0].id, "home");
+        assert!(Path::new(&items[0].path).is_dir());
+        for item in &items[1..] {
+            assert!(
+                Path::new(&item.path).is_dir(),
+                "quick_access item {} resolved to non-directory path {}",
+                item.id,
+                item.path
+            );
+        }
+    }
 }

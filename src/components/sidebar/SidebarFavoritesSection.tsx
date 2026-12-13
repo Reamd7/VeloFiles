@@ -19,6 +19,7 @@ import {
   quickGridItems,
   registerDropTarget,
   removeFavorite,
+  resolveShortcutNavigationPath,
   setKeyboardZone,
   TAG_COLORS,
   tagCounts,
@@ -391,10 +392,11 @@ export function SidebarFavoritesSection(props: {
                                   ),
                                 })}
                                 onPress={() => {
+                                  const targetPath = resolveShortcutNavigationPath(entry().item);
                                   batch(() => {
-                                    props.onFocusShortcut(entry().item.path);
+                                    props.onFocusShortcut(targetPath);
                                     setKeyboardZone("sidebar-favorites");
-                                    navigate(entry().item.path, undefined, { keepZone: true });
+                                    navigate(targetPath, undefined, { keepZone: true });
                                   });
                                 }}
                                 class={`h-7 flex-row items-center gap-2 rounded-(--radius) border px-2 focus-visible:outline-none ${
@@ -426,12 +428,12 @@ export function SidebarFavoritesSection(props: {
                             <MenuItem
                               label={t("common.open")}
                               icon="folder"
-                              onSelect={() => navigate(entry().item.path)}
+                              onSelect={() => navigate(resolveShortcutNavigationPath(entry().item))}
                             />
                             <MenuItem
                               label={t("common.openInNewTab")}
                               icon="plus"
-                              onSelect={() => openNewTab(entry().item.path)}
+                              onSelect={() => openNewTab(resolveShortcutNavigationPath(entry().item))}
                             />
                             <MenuItem
                               label={t("sidebar.moveToIconGrid")}

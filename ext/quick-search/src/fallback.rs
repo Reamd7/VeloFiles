@@ -46,6 +46,31 @@ fn resolve_fallback_roots() -> Vec<PathBuf> {
         push_unique(cwd);
     }
 
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::UI::Shell::{
+            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
+            FOLDERID_Pictures, FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+        };
+        for guid in [
+            &FOLDERID_Desktop,
+            &FOLDERID_Documents,
+            &FOLDERID_Downloads,
+            &FOLDERID_Pictures,
+            &FOLDERID_Music,
+            &FOLDERID_Videos,
+        ] {
+            if let Ok(pwstr) = unsafe { SHGetKnownFolderPath(guid, KF_FLAG_DEFAULT, None) } {
+                let path_str = unsafe { pwstr.to_string() }.ok();
+                unsafe { CoTaskMemFree(Some(pwstr.0.cast())) };
+                if let Some(p) = path_str.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+                    push_unique(PathBuf::from(p));
+                }
+            }
+        }
+    }
+
     if let Ok(profile) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
         let home = PathBuf::from(profile);
         for sub in ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] {

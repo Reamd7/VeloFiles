@@ -94,6 +94,22 @@ fn make_app_record(
     }
 }
 
+#[cfg(windows)]
+fn resolve_known_folder(folder_id: &windows::core::GUID) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+
+    let pwstr = unsafe { SHGetKnownFolderPath(folder_id, KF_FLAG_DEFAULT, None) }.ok()?;
+    let path_str = unsafe { pwstr.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(pwstr.0.cast())) };
+    let trimmed = path_str?.trim().to_owned();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(trimmed))
+    }
+}
+
 fn start_menu_roots() -> Vec<(PathBuf, &'static str, i32)> {
     let mut roots = Vec::new();
     if let Ok(program_data) = std::env::var("ProgramData") {
@@ -110,11 +126,35 @@ fn start_menu_roots() -> Vec<(PathBuf, &'static str, i32)> {
             32,
         ));
     }
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        roots.push((PathBuf::from(profile).join("Desktop"), "Desktop App", 22));
+    let user_desktop = {
+        #[cfg(windows)]
+        {
+            resolve_known_folder(&windows::Win32::UI::Shell::FOLDERID_Desktop)
+                .filter(|p| p.is_dir())
+                .or_else(|| std::env::var("USERPROFILE").ok().map(|p| PathBuf::from(p).join("Desktop")))
+        }
+        #[cfg(not(windows))]
+        {
+            std::env::var("USERPROFILE").ok().map(|p| PathBuf::from(p).join("Desktop"))
+        }
+    };
+    if let Some(desktop) = user_desktop {
+        roots.push((desktop, "Desktop App", 22));
     }
-    if let Ok(public) = std::env::var("PUBLIC") {
-        roots.push((PathBuf::from(public).join("Desktop"), "Desktop App", 20));
+    let public_desktop = {
+        #[cfg(windows)]
+        {
+            resolve_known_folder(&windows::Win32::UI::Shell::FOLDERID_PublicDesktop)
+                .filter(|p| p.is_dir())
+                .or_else(|| std::env::var("PUBLIC").ok().map(|p| PathBuf::from(p).join("Desktop")))
+        }
+        #[cfg(not(windows))]
+        {
+            std::env::var("PUBLIC").ok().map(|p| PathBuf::from(p).join("Desktop"))
+        }
+    };
+    if let Some(desktop) = public_desktop {
+        roots.push((desktop, "Desktop App", 20));
     }
     roots
 }
