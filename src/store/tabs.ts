@@ -97,6 +97,10 @@ export const gridColumnCount = () => currentTabsStore().gridColumnCount();
 export const setPaneGridColumnCount = (pane: PaneId, cols: number) =>
   currentTabsStore().setPaneGridColumnCount(pane, cols);
 export const setGridColumnCount = (cols: number) => currentTabsStore().setGridColumnCount(cols);
+export const paneListRowCount = (pane: PaneId) => currentTabsStore().paneListRowCount(pane);
+export const listRowCount = () => currentTabsStore().listRowCount();
+export const setPaneListRowCount = (pane: PaneId, rows: number) =>
+  currentTabsStore().setPaneListRowCount(pane, rows);
 
 export const canReopenClosedTab = () => currentTabsStore().canReopenClosedTab();
 export const closedTabCount = () => currentTabsStore().closedTabCount();

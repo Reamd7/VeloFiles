@@ -1345,3 +1345,62 @@ test("Columns view applies globally across folders and Remember view per folder 
     FileSystem.deleteEntries([root]);
   }
 });
+
+test("List view lays out items top-to-bottom across horizontal columns, remembers per folder, and supports Group by", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `list-view-e2e-${Date.now()}`);
+  const dirA = FileSystem.createDir(root, "dirA");
+  const dirB = FileSystem.createDir(root, "dirB");
+  for (let i = 1; i <= 32; i++) {
+    const idx = String(i).padStart(2, "0");
+    FileSystem.writeTextFile(`${dirA}\\item_${idx}.txt`, `file ${idx}`);
+  }
+  FileSystem.writeTextFile(`${dirB}\\other.txt`, "other");
+
+  try {
+    const app = await open(APP_ENTRY, DESKTOP);
+    await app.waitFor("App.tsx");
+    await enterFolder(app, dirA);
+    await app.waitFor("label:item_01.txt");
+
+    // Switch to List view via CommandBar View menu
+    await app.press("id:view-menu-trigger");
+    await app.waitFor("label:List");
+    await app.press("label:List");
+    await app.waitFor("id:pane-left-compact-list");
+    await app.waitFor("label:item_01.txt");
+    await app.waitFor("label:item_02.txt");
+
+    // Verify column-major flow: item_02 is directly below item_01 (same column X),
+    // and item_32 wraps into a later column to the right (greater X).
+    const box01 = app.layout("label:item_01.txt");
+    const box02 = app.layout("label:item_02.txt");
+    const box32 = app.layout("label:item_32.txt");
+    expect(box01).not.toBeNull();
+    expect(box02).not.toBeNull();
+    expect(box32).not.toBeNull();
+    expect(Math.abs(box02!.x - box01!.x)).toBeLessThanOrEqual(2);
+    expect(box02!.y).toBeGreaterThan(box01!.y);
+    expect(box32!.x).toBeGreaterThan(box01!.x + 150);
+
+    // Per-folder memory: dirB stays Details, returning to dirA restores List view
+    await enterFolder(app, dirB);
+    await app.waitFor("id:pane-left-list");
+    await enterFolder(app, dirA);
+    await app.waitFor("id:pane-left-compact-list");
+
+    // Enabling Group by switches to grouped compact multi-column list cleanly
+    await app.press("id:sort-menu-trigger");
+    await app.waitFor("Group by");
+    await app.press("Group by");
+    await app.waitFor("label:Type >> nth=1");
+    await app.press("label:Type >> nth=1");
+    await app.waitFor("id:pane-left-compact-list-grouped");
+
+    // StatusBar Details button switches back to Details view
+    await app.press("label:Details view >> nth=0");
+    await app.waitFor("id:pane-left-list");
+  } finally {
+    FileSystem.deleteEntries([root]);
+  }
+});

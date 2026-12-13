@@ -50,12 +50,12 @@ test("resolveMouseNavigationAction ignores modified clicks and blocked overlay s
   expect(resolveMouseNavigationAction({ button: "forward", modifiers: NO_MODS }, false)).toBeNull();
 });
 
-test("stepViewZoomPreset walks all 6 presets when columns view is allowed and clamps at ends", () => {
+test("stepViewZoomPreset walks all 7 presets when columns view is allowed and clamps at ends", () => {
   const downSequence: ViewZoomPreset[] = [];
-  let mode: "grid" | "details" | "columns" = "grid";
+  let mode: "grid" | "list" | "details" | "columns" = "grid";
   let size: "xl" | "lg" | "md" | "sm" = "xl";
 
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     const next = stepViewZoomPreset(mode, size, 1, true);
     if (!next) break;
     downSequence.push(next);
@@ -67,6 +67,7 @@ test("stepViewZoomPreset walks all 6 presets when columns view is allowed and cl
     { viewMode: "grid", gridSize: "lg" },
     { viewMode: "grid", gridSize: "md" },
     { viewMode: "grid", gridSize: "sm" },
+    { viewMode: "list" },
     { viewMode: "details" },
     { viewMode: "columns" },
   ]);
@@ -74,7 +75,7 @@ test("stepViewZoomPreset walks all 6 presets when columns view is allowed and cl
   expect(stepViewZoomPreset("columns", "sm", 1, true)).toBeNull();
 
   const upSequence: ViewZoomPreset[] = [];
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     const next = stepViewZoomPreset(mode, size, -1, true);
     if (!next) break;
     upSequence.push(next);
@@ -84,6 +85,7 @@ test("stepViewZoomPreset walks all 6 presets when columns view is allowed and cl
 
   expect(upSequence).toEqual([
     { viewMode: "details" },
+    { viewMode: "list" },
     { viewMode: "grid", gridSize: "sm" },
     { viewMode: "grid", gridSize: "md" },
     { viewMode: "grid", gridSize: "lg" },
@@ -95,8 +97,10 @@ test("stepViewZoomPreset walks all 6 presets when columns view is allowed and cl
 
 test("stepViewZoomPreset excludes columns when disallowed and still steps out of columns cleanly", () => {
   expect(stepViewZoomPreset("details", "md", 1, false)).toBeNull();
-  expect(stepViewZoomPreset("grid", "sm", 1, false)).toEqual({ viewMode: "details" });
-  expect(stepViewZoomPreset("details", "md", -1, false)).toEqual({
+  expect(stepViewZoomPreset("grid", "sm", 1, false)).toEqual({ viewMode: "list" });
+  expect(stepViewZoomPreset("list", "md", 1, false)).toEqual({ viewMode: "details" });
+  expect(stepViewZoomPreset("details", "md", -1, false)).toEqual({ viewMode: "list" });
+  expect(stepViewZoomPreset("list", "md", -1, false)).toEqual({
     viewMode: "grid",
     gridSize: "sm",
   });

@@ -407,6 +407,11 @@ export function CommandBar() {
             onSelect={() => setGridSize("sm")}
           />
           <MenuItem
+            label={t("commandBar.list")}
+            checked={viewMode() === "list"}
+            onSelect={() => setViewMode("list")}
+          />
+          <MenuItem
             label={t("commandBar.details")}
             checked={viewMode() === "details"}
             onSelect={() => setViewMode("details")}

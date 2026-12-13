@@ -28,7 +28,7 @@ import {
   type ThemePreference,
 } from "../ui";
 
-export type ViewMode = "details" | "grid" | "columns";
+export type ViewMode = "details" | "list" | "grid" | "columns";
 export type GridIconSize = "xl" | "lg" | "md" | "sm";
 export type { GroupByKey };
 export type IconStyle = "lucide" | "system";
@@ -373,8 +373,8 @@ export function folderLayoutKey(path: string): string {
   return clean ? clean.toLowerCase() : trimmed.toLowerCase();
 }
 
-function isPerFolderViewMode(v: unknown): v is "details" | "grid" {
-  return v === "details" || v === "grid";
+function isPerFolderViewMode(v: unknown): v is "details" | "list" | "grid" {
+  return v === "details" || v === "list" || v === "grid";
 }
 
 /** Returns true when `path` represents a hierarchical filesystem directory supporting Columns view. */
@@ -397,7 +397,7 @@ export function supportsColumnsViewForPath(path: string): boolean {
 }
 
 function isValidViewMode(v: unknown): v is ViewMode {
-  return v === "details" || v === "grid" || v === "columns";
+  return v === "details" || v === "list" || v === "grid" || v === "columns";
 }
 
 function isValidGridSize(v: unknown): v is GridIconSize {
@@ -935,10 +935,11 @@ function defaultGroupByForKey(key: string): GroupByKey {
   return isDownloadsLayoutKey(key) ? "modified" : DEFAULT_GROUP_BY;
 }
 
-/** Resolves the non-columns fallback view (`details` or `grid`) for a folder path. */
-export function fallbackViewModeForPath(path: string): "details" | "grid" {
+/** Resolves the non-columns fallback view (`details`, `list`, or `grid`) for a folder path. */
+export function fallbackViewModeForPath(path: string): "details" | "list" | "grid" {
   if (!_rememberFolderView()) {
-    return _globalViewMode() === "grid" ? "grid" : DEFAULT_VIEW_MODE;
+    const globalMode = _globalViewMode();
+    return isPerFolderViewMode(globalMode) ? globalMode : DEFAULT_VIEW_MODE;
   }
   const key = folderLayoutKey(path);
   const saved = key ? _folderLayouts()[key]?.viewMode : undefined;

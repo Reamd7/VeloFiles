@@ -209,6 +209,13 @@ export function StatusBar() {
           onPress={() => setViewMode("details")}
         />
         <IconButton
+          icon="layout-list"
+          size="xs"
+          accessibilityLabel={t("statusBar.listView")}
+          selected={viewMode() === "list"}
+          onPress={() => setViewMode("list")}
+        />
+        <IconButton
           icon="layout-grid"
           size="xs"
           accessibilityLabel={t("statusBar.gridView")}

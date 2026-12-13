@@ -33,6 +33,7 @@ import {
   goForward,
   goUp,
   gridColumnCount,
+  groupBy,
   inlineRename,
   isBrowsableArchivePath,
   isKeystrokeBound,
@@ -40,6 +41,7 @@ import {
   isVirtualView,
   keyboardZone,
   launcherOpen,
+  listRowCount,
   moveSelection,
   openEntry,
   openExplorerWindow,
@@ -98,14 +100,20 @@ function SelectedEntryOpenKey() {
 /** Active only while browsing a real folder; auto-unbinds when dialogs, Settings, Home, or Quick Look open. */
 export function FileListKeymap() {
   const isGridMode = () => viewMode() === "grid";
+  const isListMode = () => viewMode() === "list";
+  const isGroupedListMode = () =>
+    isListMode() && groupBy() !== "none" && !paneIsGlobalSearch(activePane());
+  const isFlatListMode = () => isListMode() && !isGroupedListMode();
   const isColumnsMode = () => viewMode() === "columns" && !dualPaneEnabled();
+  const verticalStep = () =>
+    isGridMode() || isGroupedListMode() ? gridColumnCount() : 1;
 
   keymap.bind(
     {
-      up: () => moveSelection(isGridMode() ? -gridColumnCount() : -1, false),
-      down: () => moveSelection(isGridMode() ? gridColumnCount() : 1, false),
-      "shift+up": () => moveSelection(isGridMode() ? -gridColumnCount() : -1, true),
-      "shift+down": () => moveSelection(isGridMode() ? gridColumnCount() : 1, true),
+      up: () => moveSelection(-verticalStep(), false),
+      down: () => moveSelection(verticalStep(), false),
+      "shift+up": () => moveSelection(-verticalStep(), true),
+      "shift+down": () => moveSelection(verticalStep(), true),
     },
     { when: "notEditing", repeat: true, overFocused: true },
   );
@@ -113,25 +121,37 @@ export function FileListKeymap() {
   keymap.bind(
     {
       left: () => {
-        if (isGridMode()) {
+        if (isGridMode() || isGroupedListMode()) {
           moveSelection(-1, false);
+        } else if (isFlatListMode()) {
+          moveSelection(-listRowCount(), false);
         } else if (isColumnsMode()) {
           goUp();
         }
       },
       right: () => {
-        if (isGridMode()) {
+        if (isGridMode() || isGroupedListMode()) {
           moveSelection(1, false);
+        } else if (isFlatListMode()) {
+          moveSelection(listRowCount(), false);
         } else if (isColumnsMode()) {
           const entry = primarySelectedEntry();
           if (entry?.isDir) openEntry(entry);
         }
       },
       "shift+left": () => {
-        if (isGridMode()) moveSelection(-1, true);
+        if (isGridMode() || isGroupedListMode()) {
+          moveSelection(-1, true);
+        } else if (isFlatListMode()) {
+          moveSelection(-listRowCount(), true);
+        }
       },
       "shift+right": () => {
-        if (isGridMode()) moveSelection(1, true);
+        if (isGridMode() || isGroupedListMode()) {
+          moveSelection(1, true);
+        } else if (isFlatListMode()) {
+          moveSelection(listRowCount(), true);
+        }
       },
       home: () => selectEdge("first", false),
       end: () => selectEdge("last", false),

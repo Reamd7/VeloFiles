@@ -63,6 +63,7 @@ import {
   Info,
   Keyboard,
   LayoutGrid,
+  LayoutList,
   Link2,
   List,
   LoaderCircle,
@@ -135,6 +136,7 @@ export type IconName =
   | "eye"
   | "eye-off"
   | "list"
+  | "layout-list"
   | "layout-grid"
   | "columns-2"
   | "columns-3"
@@ -251,6 +253,7 @@ const ICONS: Record<IconName, string> = {
   eye: Eye,
   "eye-off": EyeOff,
   list: List,
+  "layout-list": LayoutList,
   "layout-grid": LayoutGrid,
   "columns-2": Columns2,
   "columns-3": Columns3,

@@ -24,6 +24,7 @@ export function resolveMouseNavigationAction(
 
 export type ViewZoomPreset =
   | { viewMode: "grid"; gridSize: GridIconSize }
+  | { viewMode: "list" }
   | { viewMode: "details" }
   | { viewMode: "columns" };
 
@@ -33,6 +34,7 @@ export const VIEW_ZOOM_PRESETS: readonly ViewZoomPreset[] = [
   { viewMode: "grid", gridSize: "lg" },
   { viewMode: "grid", gridSize: "md" },
   { viewMode: "grid", gridSize: "sm" },
+  { viewMode: "list" },
   { viewMode: "details" },
   { viewMode: "columns" },
 ];
@@ -52,8 +54,9 @@ function findPresetIndex(viewMode: ViewMode, gridSize: GridIconSize): number {
     );
     return idx >= 0 ? idx : 2; // Fallback to "md"
   }
-  if (viewMode === "details") return 4;
-  return 5; // "columns"
+  if (viewMode === "list") return 4;
+  if (viewMode === "details") return 5;
+  return 6; // "columns"
 }
 
 /**

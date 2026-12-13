@@ -17,6 +17,7 @@ import {
   type PaneId,
 } from "../../store";
 import type { DetailsListRow, GridListRow } from "./FileListChrome";
+import type { CompactListColumn } from "./listSources";
 
 export interface Rect {
   left: number;
@@ -107,6 +108,7 @@ export function computeMarqueeRects(params: {
   viewportH: number;
   startScrollTop: number;
   currentScrollTop: number;
+  horizontal?: boolean;
 }): { contentRect: Rect; visualRect: MarqueeVisualRect } {
   const {
     anchorPageX,
@@ -119,7 +121,42 @@ export function computeMarqueeRects(params: {
     viewportH,
     startScrollTop,
     currentScrollTop,
+    horizontal,
   } = params;
+
+  if (horizontal) {
+    const anchorContentX = Math.max(0, anchorPageX - originX + startScrollTop);
+    const anchorContentY = clamp(anchorPageY - originY, 0, viewportH);
+    const curViewX = clamp(currentPageX - originX, 0, viewportW);
+    const curViewY = clamp(currentPageY - originY, 0, viewportH);
+    const curContentX = Math.max(0, curViewX + currentScrollTop);
+    const curContentY = curViewY;
+
+    const contentLeft = Math.min(anchorContentX, curContentX);
+    const contentRight = Math.max(anchorContentX, curContentX);
+    const contentTop = Math.min(anchorContentY, curContentY);
+    const contentBottom = Math.max(anchorContentY, curContentY);
+
+    const visLeft = clamp(contentLeft - currentScrollTop, 0, viewportW);
+    const visRight = clamp(contentRight - currentScrollTop, 0, viewportW);
+    const visTop = clamp(contentTop, 0, viewportH);
+    const visBottom = clamp(contentBottom, 0, viewportH);
+
+    return {
+      contentRect: {
+        left: contentLeft,
+        top: contentTop,
+        right: contentRight,
+        bottom: contentBottom,
+      },
+      visualRect: {
+        left: visLeft,
+        top: visTop,
+        width: Math.max(0, visRight - visLeft),
+        height: Math.max(0, visBottom - visTop),
+      },
+    };
+  }
 
   const anchorContentX = clamp(anchorPageX - originX, 0, viewportW);
   const anchorContentY = Math.max(0, anchorPageY - originY + startScrollTop);
@@ -342,11 +379,54 @@ export function estimateGridContentHeight(
   return total;
 }
 
+export function hitTestCompactListColumns(
+  columns: RowCollection<CompactListColumn>,
+  rect: Rect,
+  opts: {
+    compact: boolean;
+    colWidth: number;
+    colGap: number;
+    padX?: number;
+    padY?: number;
+  },
+): string[] {
+  const padX = opts.padX ?? 8;
+  const padY = opts.padY ?? 4;
+  const rowH = opts.compact ? 24 : 28;
+  const colStep = opts.colWidth + opts.colGap;
+  const hits: string[] = [];
+
+  if (columns.length === 0 || colStep <= 0) return hits;
+
+  const firstCol = Math.max(0, Math.floor((rect.left - padX) / colStep));
+  const lastCol = Math.min(columns.length - 1, Math.floor((rect.right - padX) / colStep));
+
+  for (let c = firstCol; c <= lastCol; c++) {
+    const colLeft = padX + c * colStep;
+    const colRight = colLeft + opts.colWidth;
+    if (rect.right <= colLeft || rect.left >= colRight) continue;
+
+    const col = rowAt(columns, c);
+    const firstRow = Math.max(0, Math.floor((rect.top - padY) / rowH));
+    const lastRow = Math.min(col.items.length - 1, Math.floor((rect.bottom - padY) / rowH));
+    for (let r = firstRow; r <= lastRow; r++) {
+      const top = padY + r * rowH;
+      const bottom = top + rowH;
+      if (rect.bottom > top && rect.top < bottom) {
+        hits.push(col.items[r].path);
+      }
+    }
+  }
+
+  return hits;
+}
+
 export interface MarqueeControllerOptions {
   pane: () => PaneId;
   getListRef: () => ListRef | undefined;
   hitTest: (contentRect: Rect, viewportWidth: number) => string[];
   estimateContentHeight: () => number;
+  horizontal?: boolean;
 }
 
 export function createMarqueeController(opts: MarqueeControllerOptions) {
@@ -425,6 +505,7 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
       viewportH,
       startScrollTop: params.startScroll,
       currentScrollTop: params.curScroll,
+      horizontal: opts.horizontal,
     });
     if (params.updateVisual) {
       visualRect.set(vis);
@@ -453,20 +534,21 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
   };
 
   const stepAutoScroll = () => {
-    if (!active || !hasOrigin || viewportH <= 0) return;
-    const relY = currentPageY - originY;
+    const axisSize = opts.horizontal ? viewportW : viewportH;
+    if (!active || !hasOrigin || axisSize <= 0) return;
+    const rel = opts.horizontal ? currentPageX - originX : currentPageY - originY;
     let delta = 0;
-    if (relY < AUTO_SCROLL_EDGE_PX) {
-      const ratio = (AUTO_SCROLL_EDGE_PX - relY) / AUTO_SCROLL_EDGE_PX;
+    if (rel < AUTO_SCROLL_EDGE_PX) {
+      const ratio = (AUTO_SCROLL_EDGE_PX - rel) / AUTO_SCROLL_EDGE_PX;
       delta = -Math.max(4, Math.min(20, Math.round(ratio * 14 + 4)));
-    } else if (relY > viewportH - AUTO_SCROLL_EDGE_PX) {
-      const ratio = (relY - (viewportH - AUTO_SCROLL_EDGE_PX)) / AUTO_SCROLL_EDGE_PX;
+    } else if (rel > axisSize - AUTO_SCROLL_EDGE_PX) {
+      const ratio = (rel - (axisSize - AUTO_SCROLL_EDGE_PX)) / AUTO_SCROLL_EDGE_PX;
       delta = Math.max(4, Math.min(20, Math.round(ratio * 14 + 4)));
     }
     if (delta === 0) return;
 
-    const totalH = Math.max(measuredContentH, opts.estimateContentHeight());
-    const maxScroll = Math.max(0, totalH - viewportH);
+    const totalSize = Math.max(measuredContentH, opts.estimateContentHeight());
+    const maxScroll = Math.max(0, totalSize - axisSize);
     const nextScroll = clamp(scrollTop + delta, 0, maxScroll);
     if (Math.abs(nextScroll - scrollTop) < 0.5) return;
 
@@ -501,10 +583,13 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
       if (h > 0) viewportH = h;
       void refreshOrigin();
     },
-    onScroll: (offsetY: number, viewHeight: number, contentHeight: number) => {
-      scrollTop = Math.max(0, offsetY);
-      if (viewHeight > 0) viewportH = viewHeight;
-      if (contentHeight > 0) measuredContentH = contentHeight;
+    onScroll: (offset: number, viewExtent: number, contentExtent: number) => {
+      scrollTop = Math.max(0, offset);
+      if (viewExtent > 0) {
+        if (opts.horizontal) viewportW = viewExtent;
+        else viewportH = viewExtent;
+      }
+      if (contentExtent > 0) measuredContentH = contentExtent;
       if (active) {
         recompute();
       }
@@ -533,10 +618,14 @@ export function createMarqueeController(opts: MarqueeControllerOptions) {
     onMoveShouldSetResponder: (_e: GestureResponderEvent, g: ResponderGestureState) => {
       if (entryPressed || inlineRename()) return false;
       if (Math.hypot(g.dx, g.dy) <= DRAG_ACTIVATION_PX) return false;
-      // Avoid hijacking vertical scrollbar drags on the right edge when content overflows.
+      // Avoid hijacking scrollbar drags on the overflow edge.
       if (hasOrigin && viewportW > 0 && viewportH > 0) {
-        const totalH = Math.max(measuredContentH, opts.estimateContentHeight());
-        if (totalH > viewportH + 1 && g.x0 - originX >= viewportW - SCROLLBAR_GUARD_PX) {
+        const totalSize = Math.max(measuredContentH, opts.estimateContentHeight());
+        if (opts.horizontal) {
+          if (totalSize > viewportW + 1 && g.y0 - originY >= viewportH - SCROLLBAR_GUARD_PX) {
+            return false;
+          }
+        } else if (totalSize > viewportH + 1 && g.x0 - originX >= viewportW - SCROLLBAR_GUARD_PX) {
           return false;
         }
       }

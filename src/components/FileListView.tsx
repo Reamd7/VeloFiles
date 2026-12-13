@@ -52,6 +52,7 @@ import {
   paneGridSize,
   paneGroupBy,
   paneIsGlobalSearch,
+  paneListRowCount,
   paneListingError,
   paneListingLoading,
   paneListingPath,
@@ -73,6 +74,7 @@ import {
   setActivePane,
   setGridSize,
   setPaneGridColumnCount,
+  setPaneListRowCount,
   setSearchQuery,
   setSearchScope,
   setViewMode,
@@ -93,11 +95,18 @@ import { FileColumnsView } from "./FileColumnsView";
 import { HomeView } from "./HomeView";
 import { ShellContextMenuHost } from "./ShellContextMenu";
 import { ArchiveHeaderBanner } from "./file-list/ArchiveHeaderBanner";
+import {
+  COMPACT_LIST_COL_GAP,
+  COMPACT_LIST_COL_WIDTH,
+  FileCompactList,
+} from "./file-list/FileCompactList";
 import { FileDetailsList } from "./file-list/FileDetailsList";
 import { FileGridList } from "./file-list/FileGridList";
 import {
+  createCompactListColumnSource,
   createDetailsListSource,
   createGridListSource,
+  type IndexedCompactListColumnSource,
   type IndexedDetailsListSource,
   type IndexedGridListSource,
 } from "./file-list/listSources";
@@ -142,13 +151,33 @@ export function FileListView(props: {
   const isActive = () => activePane() === pane();
   const gridMetrics = () => GRID_SIZE_METRICS[paneGridSize(pane())];
   const gridViewportWidth = signal(880);
+  const listViewportWidth = signal(880);
+  const listViewportHeight = signal(520);
 
   effect(() => {
-    if (paneViewMode(pane()) !== "grid") return;
-    const w = gridViewportWidth();
-    const metrics = gridMetrics();
-    if (w > 0) {
-      setPaneGridColumnCount(pane(), Math.floor((w - 24) / metrics.cellWidth));
+    const mode = paneViewMode(pane());
+    if (mode === "grid") {
+      const w = gridViewportWidth();
+      const metrics = gridMetrics();
+      if (w > 0) {
+        setPaneGridColumnCount(pane(), Math.floor((w - 24) / metrics.cellWidth));
+      }
+      return;
+    }
+    if (mode === "list") {
+      const w = listViewportWidth();
+      const h = listViewportHeight();
+      const rowH = compactView() ? 24 : 28;
+      if (h > 0) {
+        // Reserve ~18px for vertical padding & horizontal scrollbar so the bottom item is never clipped.
+        setPaneListRowCount(pane(), Math.max(1, Math.floor((h - 18) / rowH)));
+      }
+      if (w > 0) {
+        setPaneGridColumnCount(
+          pane(),
+          Math.max(1, Math.floor((w - 24) / (COMPACT_LIST_COL_WIDTH + COMPACT_LIST_COL_GAP))),
+        );
+      }
     }
   });
 
@@ -233,6 +262,24 @@ export function FileListView(props: {
     return createDetailsListSource(entries(), groups, collapsedGroupIds());
   });
 
+  const isListGrouped = () =>
+    !paneIsGlobalSearch(pane()) && paneGroupBy(pane()) !== "none" && entryGroups().length > 0;
+
+  const compactListColumns = computed<IndexedCompactListColumnSource>(() =>
+    createCompactListColumnSource(entries(), paneListRowCount(pane())),
+  );
+
+  const compactListGroupedRows = computed<IndexedGridListSource>(() => {
+    const groups = isListGrouped() ? entryGroups() : null;
+    return createGridListSource(
+      entries(),
+      groups,
+      paneGridColumnCount(pane()),
+      "list",
+      collapsedGroupIds(),
+    );
+  });
+
   const gridRows = computed<IndexedGridListSource>(() => {
     const groups =
       paneIsGlobalSearch(pane()) || paneGroupBy(pane()) === "none" ? null : entryGroups();
@@ -291,10 +338,13 @@ export function FileListView(props: {
   let paneFocusRef: ViewRef | undefined;
   const detailsListRef = signal<ListRef | undefined>(undefined);
   const gridListRef = signal<ListRef | undefined>(undefined);
+  const compactListRef = signal<ListRef | undefined>(undefined);
   let detailsScrollTop = 0;
   let detailsViewportH = 520;
   let gridScrollTop = 0;
   let gridViewportH = 520;
+  let compactListScrollOffset = 0;
+  let compactListViewportExtent = 880;
   let focusTimer: ReturnType<typeof setTimeout> | undefined;
   let scrollTimer: ReturnType<typeof setTimeout> | undefined;
   let lastHandledScrollSeq = 0;
@@ -376,29 +426,37 @@ export function FileListView(props: {
     const path = state().path;
     if (!path || isVirtualView(path) || paneIsGlobalSearch(pane())) return "";
     const mode = paneViewMode(pane());
-    if (mode !== "details" && mode !== "grid") return "";
+    if (mode !== "details" && mode !== "list" && mode !== "grid") return "";
     return `${ownerWindowId}:${activeTabId()}:${pane()}:${normalizeDirKey(path)}:${mode}`;
   };
 
-  const recordScrollOffset = (mode: "details" | "grid", top: number) => {
+  const listRefForMode = (mode: string): ListRef | undefined => {
+    if (mode === "grid") return gridListRef();
+    if (mode === "list") return compactListRef();
+    return detailsListRef();
+  };
+
+  const recordScrollOffset = (mode: "details" | "list" | "grid", offset: number) => {
     if (mode === "grid") {
-      gridScrollTop = top;
+      gridScrollTop = offset;
+    } else if (mode === "list") {
+      compactListScrollOffset = offset;
     } else {
-      detailsScrollTop = top;
+      detailsScrollTop = offset;
     }
     if (Date.now() < scrollRestoreLockUntil) return;
     const key = activeScrollKey();
     if (!key || key !== lastRestoredScrollKey) return;
     const loadedPath = paneListingPath(pane());
     if (!loadedPath || normalizeDirKey(loadedPath) !== normalizeDirKey(state().path)) return;
-    savePaneScrollOffset(key, top);
+    savePaneScrollOffset(key, offset);
   };
 
-  // Restore saved scroll offset when returning to a tab/folder or switching between Details & Grid.
+  // Restore saved scroll offset when returning to a tab/folder or switching between Details, List & Grid.
   effect(() => {
     const key = activeScrollKey();
     const mode = paneViewMode(pane());
-    const ref = mode === "grid" ? gridListRef() : detailsListRef();
+    const ref = listRefForMode(mode);
     const listLen = entries().length;
     const loadedPath = paneListingPath(pane());
     const targetPath = state().path;
@@ -425,6 +483,8 @@ export function FileListView(props: {
     const saved = _paneScrollOffsets.get(key) ?? 0;
     if (mode === "grid") {
       gridScrollTop = saved;
+    } else if (mode === "list") {
+      compactListScrollOffset = saved;
     } else {
       detailsScrollTop = saved;
     }
@@ -434,15 +494,13 @@ export function FileListView(props: {
       restoreScrollTimer = setTimeout(() => {
         restoreScrollTimer = undefined;
         if (activeScrollKey() === key) {
-          const curRef = mode === "grid" ? gridListRef() : detailsListRef();
-          curRef?.scrollToOffset({ offset: saved, animated: false });
+          listRefForMode(mode)?.scrollToOffset({ offset: saved, animated: false });
         }
       }, 0);
       restoreScrollTimer2 = setTimeout(() => {
         restoreScrollTimer2 = undefined;
         if (activeScrollKey() === key) {
-          const curRef = mode === "grid" ? gridListRef() : detailsListRef();
-          curRef?.scrollToOffset({ offset: saved, animated: false });
+          listRefForMode(mode)?.scrollToOffset({ offset: saved, animated: false });
         }
       }, 50);
     }
@@ -568,8 +626,7 @@ export function FileListView(props: {
     }
 
     const mode = paneViewMode(pane());
-    const isDetails = mode !== "grid";
-    if (isDetails) {
+    if (mode === "details") {
       const listRef = detailsListRef();
       if (!listRef) return;
       const rows = detailsRows();
@@ -601,7 +658,55 @@ export function FileListView(props: {
         if (scrollTimer !== undefined) clearTimeout(scrollTimer);
         scrollTimer = setTimeout(runScroll, 0);
       }
-    } else if (!isDetails && mode === "grid") {
+    } else if (mode === "list") {
+      const listRef = compactListRef();
+      if (!listRef) return;
+      if (isListGrouped()) {
+        const rowIdx = compactListGroupedRows().findEntryRowIndex(focusPath);
+        if (rowIdx === -1) return;
+        lastHandledScrollSeq = seq;
+        const rowStep = compactView() ? 24 : 28;
+        const top = rowIdx * rowStep;
+        const bottom = top + rowStep;
+        const viewH = compactListViewportExtent > 0 ? compactListViewportExtent : 520;
+        if (top < compactListScrollOffset || bottom > compactListScrollOffset + viewH) {
+          const viewPosition =
+            Math.abs(top - compactListScrollOffset) > viewH * 1.5
+              ? 0.5
+              : top < compactListScrollOffset
+                ? 0
+                : 1;
+          const runScroll = () => {
+            compactListRef()?.scrollToIndex({ index: rowIdx, viewPosition, animated: false });
+          };
+          runScroll();
+          if (scrollTimer !== undefined) clearTimeout(scrollTimer);
+          scrollTimer = setTimeout(runScroll, 0);
+        }
+      } else {
+        const colIdx = compactListColumns().findEntryColumnIndex(focusPath);
+        if (colIdx === -1) return;
+        lastHandledScrollSeq = seq;
+        const colStep = COMPACT_LIST_COL_WIDTH + COMPACT_LIST_COL_GAP;
+        const left = 8 + colIdx * colStep;
+        const right = left + COMPACT_LIST_COL_WIDTH;
+        const viewW = compactListViewportExtent > 0 ? compactListViewportExtent : 880;
+        if (left < compactListScrollOffset || right > compactListScrollOffset + viewW) {
+          const viewPosition =
+            Math.abs(left - compactListScrollOffset) > viewW * 1.5
+              ? 0.5
+              : left < compactListScrollOffset
+                ? 0
+                : 1;
+          const runScroll = () => {
+            compactListRef()?.scrollToIndex({ index: colIdx, viewPosition, animated: false });
+          };
+          runScroll();
+          if (scrollTimer !== undefined) clearTimeout(scrollTimer);
+          scrollTimer = setTimeout(runScroll, 0);
+        }
+      }
+    } else if (mode === "grid") {
       const listRef = gridListRef();
       if (!listRef) return;
       const rowIdx = gridRows().findEntryRowIndex(focusPath);
@@ -849,9 +954,75 @@ export function FileListView(props: {
                     when={entries().length === 0}
                     else={
                       <If
-                        when={paneViewMode(pane()) !== "grid"}
+                        when={paneViewMode(pane()) === "grid"}
                         else={
-                          /* Grid View (responsive virtualized rows with icon size presets & grouping) */
+                          <If
+                            when={paneViewMode(pane()) === "list"}
+                            else={
+                              /* Details View: Resizable Left-Packed Columns + Right-Side Folder Empty Gutter */
+                              <FileDetailsList
+                                pane={pane()}
+                                rows={detailsRows()}
+                                cols={detailsCols()}
+                                isSelected={isSelected}
+                                isFocusCursor={isFocusCursor}
+                                isCut={isCut}
+                                canDragEntries={canDragEntries}
+                                entryDropDest={entryDropDest}
+                                entryMenuPaths={entryMenuPaths}
+                                ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
+                                beginEntryDrag={beginEntryDrag}
+                                onListRef={(r) => detailsListRef.set(r)}
+                                onViewportWidth={(w) => {
+                                  if (Math.abs(w - detailsViewportWidth()) >= 2) {
+                                    detailsViewportWidth.set(w);
+                                  }
+                                }}
+                                onScrollMetrics={(top, h) => {
+                                  recordScrollOffset("details", top);
+                                  if (h > 0) detailsViewportH = h;
+                                }}
+                                onToggleGroup={toggleGroupCollapsed}
+                                onCollapseAllGroups={collapseAllGroups}
+                                onExpandAllGroups={expandAllGroups}
+                              />
+                            }
+                          >
+                            {/* List View: Windows-Explorer-style column-major compact list */}
+                            <FileCompactList
+                              pane={pane()}
+                              grouped={isListGrouped()}
+                              columns={compactListColumns()}
+                              groupedRows={compactListGroupedRows()}
+                              isSelected={isSelected}
+                              isFocusCursor={isFocusCursor}
+                              isCut={isCut}
+                              canDragEntries={canDragEntries}
+                              entryDropDest={entryDropDest}
+                              entryMenuPaths={entryMenuPaths}
+                              ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
+                              beginEntryDrag={beginEntryDrag}
+                              onListRef={(r) => compactListRef.set(r)}
+                              onViewportSize={(w, h) => {
+                                if (w > 0 && Math.abs(w - listViewportWidth()) >= 2) {
+                                  listViewportWidth.set(w);
+                                }
+                                if (h > 0 && Math.abs(h - listViewportHeight()) >= 2) {
+                                  listViewportHeight.set(h);
+                                }
+                              }}
+                              onScrollMetrics={(offset, extent) => {
+                                recordScrollOffset("list", offset);
+                                if (extent > 0) compactListViewportExtent = extent;
+                              }}
+                              onToggleGroup={toggleGroupCollapsed}
+                              onCollapseAllGroups={collapseAllGroups}
+                              onExpandAllGroups={expandAllGroups}
+                            />
+                          </If>
+                        }
+                      >
+                        {/* Grid View (responsive virtualized rows with icon size presets & grouping) */}
                         <FileGridList
                           pane={pane()}
                           rows={gridRows()}
@@ -873,36 +1044,7 @@ export function FileListView(props: {
                           onCollapseAllGroups={collapseAllGroups}
                           onExpandAllGroups={expandAllGroups}
                         />
-                      }
-                    >
-                      {/* Details View: Resizable Left-Packed Columns + Right-Side Folder Empty Gutter */}
-                      <FileDetailsList
-                        pane={pane()}
-                        rows={detailsRows()}
-                        cols={detailsCols()}
-                        isSelected={isSelected}
-                        isFocusCursor={isFocusCursor}
-                        isCut={isCut}
-                        canDragEntries={canDragEntries}
-                        entryDropDest={entryDropDest}
-                        entryMenuPaths={entryMenuPaths}
-                        ensureEntrySelectedForMenu={ensureEntrySelectedForMenu}
-                        beginEntryDrag={beginEntryDrag}
-                        onListRef={(r) => detailsListRef.set(r)}
-                        onViewportWidth={(w) => {
-                          if (Math.abs(w - detailsViewportWidth()) >= 2) {
-                            detailsViewportWidth.set(w);
-                          }
-                        }}
-                        onScrollMetrics={(top, h) => {
-                          recordScrollOffset("details", top);
-                          if (h > 0) detailsViewportH = h;
-                        }}
-                        onToggleGroup={toggleGroupCollapsed}
-                        onCollapseAllGroups={collapseAllGroups}
-                        onExpandAllGroups={expandAllGroups}
-                      />
-                    </If>
+                      </If>
                     }
                   >
                     <If

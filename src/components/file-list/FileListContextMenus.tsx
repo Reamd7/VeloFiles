@@ -456,6 +456,11 @@ export function FolderBlankContextMenuItems(props: { pane: PaneId; shell: ShellM
           onSelect={() => setGridSize("sm", props.pane)}
         />
         <MenuItem
+          label={t("commandBar.list")}
+          checked={viewMode() === "list"}
+          onSelect={() => setViewMode("list", props.pane)}
+        />
+        <MenuItem
           label={t("commandBar.details")}
           checked={viewMode() === "details"}
           onSelect={() => setViewMode("details", props.pane)}

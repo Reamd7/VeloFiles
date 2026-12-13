@@ -98,6 +98,8 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
 
   const _leftGridColumnCount = signal(6);
   const _rightGridColumnCount = signal(6);
+  const _leftListRowCount = signal(20);
+  const _rightListRowCount = signal(20);
 
   const initialDir =
     options.initialTab?.left.path ??
@@ -206,6 +208,15 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   }
   function setGridColumnCount(cols: number) {
     setPaneGridColumnCount(activePane(), cols);
+  }
+
+  const paneListRowCount = (pane: PaneId) =>
+    pane === "left" ? _leftListRowCount() : _rightListRowCount();
+  const listRowCount = () => paneListRowCount(activePane());
+  function setPaneListRowCount(pane: PaneId, rows: number) {
+    const clamped = Math.max(1, Math.min(200, Math.floor(rows)));
+    if (pane === "left") _leftListRowCount.set(clamped);
+    else _rightListRowCount.set(clamped);
   }
 
   const currentPath = () => currentPaneState().path;
@@ -1528,6 +1539,9 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     gridColumnCount,
     setPaneGridColumnCount,
     setGridColumnCount,
+    paneListRowCount,
+    listRowCount,
+    setPaneListRowCount,
     canReopenClosedTab,
     closedTabCount,
     stopTabSessionTimer,

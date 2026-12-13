@@ -16,6 +16,16 @@ export interface IndexedGridListSource extends ReadonlyListSource<GridListRow> {
   findEntryRowIndex(targetPath: string): number;
 }
 
+export interface CompactListColumn {
+  id: string;
+  items: FileEntry[];
+}
+
+export interface IndexedCompactListColumnSource extends ReadonlyListSource<CompactListColumn> {
+  readonly rowsPerCol: number;
+  findEntryColumnIndex(targetPath: string): number;
+}
+
 /** Wraps an immutable array as a ReadonlyListSource<T> so <List> only reads rendered rows. */
 export function createArrayListSource<T>(items: readonly T[]): ReadonlyListSource<T> {
   return {
@@ -198,6 +208,44 @@ export function createGridListSource(
           if (pathsEqual(items[i].path, targetPath)) {
             return base + Math.floor(i / cols);
           }
+        }
+      }
+      return -1;
+    },
+  };
+}
+
+/**
+ * Creates a lazy column-major ReadonlyListSource<CompactListColumn> for Windows-Explorer-style
+ * horizontal List view (`rowsPerCol` entries top-to-bottom per column, flowing left-to-right).
+ */
+export function createCompactListColumnSource(
+  entries: readonly FileEntry[],
+  rawRowsPerCol: number,
+): IndexedCompactListColumnSource {
+  const rowsPerCol = Math.max(1, Math.floor(rawRowsPerCol));
+  const colCount = entries.length === 0 ? 0 : Math.ceil(entries.length / rowsPerCol);
+
+  return {
+    length: colCount,
+    rowsPerCol,
+    at(colIndex: number): CompactListColumn {
+      const start = colIndex * rowsPerCol;
+      const end = Math.min(entries.length, start + rowsPerCol);
+      const slice = entries.slice(start, end);
+      let id = `col:${rowsPerCol}:${colIndex}:`;
+      if (slice.length > 0) {
+        id += slice[0].path;
+        if (slice.length > 1) {
+          id += `..${slice[slice.length - 1].path}:${slice.length}`;
+        }
+      }
+      return { id, items: slice };
+    },
+    findEntryColumnIndex(targetPath: string): number {
+      for (let i = 0; i < entries.length; i++) {
+        if (pathsEqual(entries[i].path, targetPath)) {
+          return Math.floor(i / rowsPerCol);
         }
       }
       return -1;
