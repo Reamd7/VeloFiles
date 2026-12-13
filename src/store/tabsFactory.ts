@@ -497,19 +497,20 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
     });
   }
 
-  function bumpRefreshTick(pane?: PaneId) {
+  function bumpRefreshTick(pane?: PaneId, options?: { invalidateFolderSizes?: boolean }) {
     const tab = activeTab();
+    const wipeSizes = options?.invalidateFolderSizes === true;
     batch(() => {
       if (pane !== "right") {
         if (!isNonDirectoryPath(tab.left.path)) {
-          invalidateFolderSizesForDir(tab.left.path);
+          if (wipeSizes) invalidateFolderSizesForDir(tab.left.path);
           invalidateGitStatusForDir(tab.left.path);
         }
         _leftRefreshTick.update((n) => n + 1);
       }
       if (pane !== "left") {
         if (!isNonDirectoryPath(tab.right.path)) {
-          invalidateFolderSizesForDir(tab.right.path);
+          if (wipeSizes) invalidateFolderSizesForDir(tab.right.path);
           invalidateGitStatusForDir(tab.right.path);
         }
         _rightRefreshTick.update((n) => n + 1);
@@ -886,7 +887,7 @@ export function createTabsStore(options: CreateTabsStoreOptions) {
   function refresh() {
     batch(() => {
       refreshGlobalDrives();
-      bumpRefreshTick();
+      bumpRefreshTick(undefined, { invalidateFolderSizes: true });
       bumpTrashVersion();
     });
   }

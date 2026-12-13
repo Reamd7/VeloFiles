@@ -11,7 +11,7 @@ import {
 import { isArchiveView } from "../archivePath";
 import { fileUrlsToPaths, folderTitleFromPath } from "../format";
 import { t } from "../i18n";
-import { invalidateFolderSizesForDir } from "./folderSizes";
+import { invalidateFolderSizesForPaths } from "./folderSizes";
 import {
   bumpRefreshTickAllWindows,
   dualPaneEnabled,
@@ -229,17 +229,11 @@ export async function transferEntries(
   const error = finalSnap.error ?? null;
 
   if (completed.length > 0) {
-    invalidateFolderSizesForDir(dest);
-    if (kind === "move") {
-      const srcParents = new Set<string>();
-      for (const pair of completed) {
-        const p = FileSystem.parentDir(pair.from);
-        if (p) srcParents.add(p);
-      }
-      for (const dir of srcParents) {
-        invalidateFolderSizesForDir(dir);
-      }
-    }
+    const affectedPaths =
+      kind === "move"
+        ? completed.flatMap((pair) => [pair.from, pair.to])
+        : completed.map((pair) => pair.to);
+    invalidateFolderSizesForPaths(affectedPaths);
     batch(() => {
       if (kind === "move") {
         migrateMovedTags(completed);

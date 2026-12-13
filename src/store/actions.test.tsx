@@ -31,6 +31,13 @@ import {
   unregisterTabsStore,
 } from "./tabs";
 import {
+  calculateFolderSizes,
+  clearFolderSizeCache,
+  cleanupFolderSizeJobs,
+  folderSizeFor,
+  invalidateFolderSizesForPaths,
+} from "./folderSizes";
+import {
   clearTagsOnPaths,
   clearTagsUnderPaths,
   tagCounts,
@@ -451,4 +458,60 @@ test("reconcileKnownFolderShortcuts updates relocated Windows user folders and b
     { quickGridCustomized: true, knownFoldersMigrated: true },
   );
   expect(noop.changed).toBe(false);
+});
+
+test("invalidateFolderSizesForPaths clears mutated subtree and ancestors while keeping sibling folders cached", async () => {
+  const curDir = FileSystem.currentDir();
+  const root = FileSystem.createDir(`${curDir}\\.nsh`, `folder-size-inv-${Date.now()}`);
+  const dirA = FileSystem.createDir(root, "dirA");
+  const dirANested = FileSystem.createDir(dirA, "nested");
+  const dirB = FileSystem.createDir(root, "dirB");
+  FileSystem.writeTextFile(`${dirANested}\\a.txt`, "hello world");
+  FileSystem.writeTextFile(`${dirB}\\b.txt`, "keep cached");
+
+  try {
+    clearFolderSizeCache();
+    const rootList = (await FileSystem.listDir(root, true)).entries;
+    const parentList = (await FileSystem.listDir(FileSystem.parentDir(root)!, true)).entries;
+    const dirAList = (await FileSystem.listDir(dirA, true)).entries;
+    const rootEntry = parentList.find((e) => e.path.toLowerCase() === root.toLowerCase())!;
+    const dirAEntry = rootList.find((e) => e.path.toLowerCase() === dirA.toLowerCase())!;
+    const dirBEntry = rootList.find((e) => e.path.toLowerCase() === dirB.toLowerCase())!;
+    const nestedEntry = dirAList.find((e) => e.path.toLowerCase() === dirANested.toLowerCase())!;
+
+    calculateFolderSizes([rootEntry, dirAEntry, dirBEntry, nestedEntry], {
+      force: true,
+      channel: "test-inv",
+    });
+
+    const deadline = Date.now() + 5000;
+    while (
+      Date.now() < deadline &&
+      (!folderSizeFor(rootEntry.path) ||
+        !folderSizeFor(dirAEntry.path) ||
+        !folderSizeFor(dirBEntry.path) ||
+        !folderSizeFor(nestedEntry.path))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    expect(folderSizeFor(rootEntry.path)?.bytes).toBeGreaterThan(0);
+    expect(folderSizeFor(dirAEntry.path)?.bytes).toBeGreaterThan(0);
+    expect(folderSizeFor(nestedEntry.path)?.bytes).toBeGreaterThan(0);
+    const dirBSizeBefore = folderSizeFor(dirBEntry.path);
+    expect(dirBSizeBefore?.bytes).toBeGreaterThan(0);
+
+    // Deleting/mutating dirA invalidates dirA, dirA\nested, and ancestor root —
+    // but sibling dirB stays warm in cache.
+    invalidateFolderSizesForPaths([dirAEntry.path]);
+
+    expect(folderSizeFor(dirAEntry.path)).toBeNull();
+    expect(folderSizeFor(nestedEntry.path)).toBeNull();
+    expect(folderSizeFor(rootEntry.path)).toBeNull();
+    expect(folderSizeFor(dirBEntry.path)).toEqual(dirBSizeBefore);
+  } finally {
+    cleanupFolderSizeJobs();
+    clearFolderSizeCache();
+    FileSystem.deleteEntries([root]);
+  }
 });

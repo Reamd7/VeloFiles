@@ -7,7 +7,7 @@ import { OsShell } from "os-shell";
 import { isArchiveView } from "../archivePath";
 import { formatBytes } from "../format";
 import { t } from "../i18n";
-import { invalidateFolderSizesForDir } from "./folderSizes";
+import { invalidateFolderSizesForPaths } from "./folderSizes";
 import { clearTagsUnderPaths } from "./tags";
 import {
   bumpRefreshTickAllWindows,
@@ -261,14 +261,7 @@ export async function confirmDelete(overrideEntries?: FileEntry[], permanent = f
         if (permRes.error) throw new Error(permRes.error);
       }
     }
-    const touchedParents = new Set<string>();
-    for (const p of paths) {
-      const parent = FileSystem.parentDir(p);
-      if (parent) touchedParents.add(parent);
-    }
-    for (const dir of touchedParents) {
-      invalidateFolderSizesForDir(dir);
-    }
+    invalidateFolderSizesForPaths(paths);
     batch(() => {
       if (removedPaths.length > 0) {
         origin.tabs.removePathsFromSelection(removedPaths);

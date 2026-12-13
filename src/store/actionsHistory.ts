@@ -4,7 +4,7 @@ import { FileSystem, type FileEntry, type TransferPair } from "explorer-fs";
 import { folderTitleFromPath } from "../format";
 import { localizeNativeError, t } from "../i18n";
 import { isArchiveView } from "../archivePath";
-import { invalidateFolderSizesForDir } from "./folderSizes";
+import { invalidateFolderSizesForPaths } from "./folderSizes";
 import { migrateMovedTags } from "./tags";
 import {
   activePane,
@@ -231,16 +231,7 @@ async function replayHistory(direction: "undo" | "redo"): Promise<void> {
       completed.reverse();
       remaining.reverse();
     }
-    const touchedParents = new Set<string>();
-    for (const pair of completed) {
-      const p1 = FileSystem.parentDir(pair.from);
-      const p2 = FileSystem.parentDir(pair.to);
-      if (p1) touchedParents.add(p1);
-      if (p2) touchedParents.add(p2);
-    }
-    for (const dir of touchedParents) {
-      invalidateFolderSizesForDir(dir);
-    }
+    invalidateFolderSizesForPaths(completed.flatMap((pair) => [pair.from, pair.to]));
     batch(() => {
       const next = stack.slice(0, -1);
       if (remaining.length) next.push(historyRecord(action.kind, remaining));
@@ -314,6 +305,7 @@ export function createFolder(name: string): string | null {
       return t("actions.cannotCreateInView");
     }
     const created = FileSystem.createDir(curPath, name);
+    invalidateFolderSizesForPaths([created]);
     batch(() => {
       setDialogState(null);
       updatePane(pane, (p) => ({
@@ -334,6 +326,7 @@ export function createFile(name: string): string | null {
   try {
     const pane = activePane();
     const created = FileSystem.createFile(paneState(pane).path, name);
+    invalidateFolderSizesForPaths([created]);
     batch(() => {
       setDialogState(null);
       updatePane(pane, (p) => ({ ...p, selectedPaths: [created] }));
@@ -355,6 +348,7 @@ export function renameEntry(
     const renamed = FileSystem.renameEntry(entry.path, newName);
     if (renamed !== entry.path) {
       const pairs = [{ from: entry.path, to: renamed }];
+      invalidateFolderSizesForPaths([entry.path, renamed]);
       migrateMovedTags(pairs);
       pushUndo(historyRecord("rename", pairs));
     }
@@ -387,6 +381,7 @@ export function batchRenameEntries(renames: { entry: FileEntry; newName: string 
     );
     const pairMap = new Map(pairs.map((p) => [p.from.toLowerCase(), p.to]));
     const nextPaths = renames.map((r) => pairMap.get(r.entry.path.toLowerCase()) ?? r.entry.path);
+    invalidateFolderSizesForPaths(pairs.flatMap((p) => [p.from, p.to]));
     migrateMovedTags(pairs);
     pushUndo(historyRecord("rename", pairs));
     batch(() => {

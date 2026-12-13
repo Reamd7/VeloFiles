@@ -23,7 +23,7 @@ import {
   getArchivePassword,
   setArchivePassword,
 } from "./archivePasswords";
-import { invalidateFolderSizesForDir } from "./folderSizes";
+import { invalidateFolderSizesForDir, invalidateFolderSizesForPaths } from "./folderSizes";
 import {
   activePane,
   bumpRefreshTickAllWindows,
@@ -244,7 +244,7 @@ export async function compressEntries(
   }
 
   const outPath = finalSnap.outputPath;
-  invalidateFolderSizesForDir(destDir);
+  invalidateFolderSizesForPaths(outPath ? [outPath] : [destDir]);
   batch(() => {
     bumpRefreshTickAllWindows();
     if (outPath) {
@@ -474,9 +474,13 @@ export async function extractArchiveEntry(
   }
 
   const outDir = finalSnap.outputPath || destDir;
-  invalidateFolderSizesForDir(destDir);
-  const parentOfOut = FileSystem.parentDir(outDir);
-  if (parentOfOut) invalidateFolderSizesForDir(parentOfOut);
+  if (intoSubfolder && outDir && outDir.toLowerCase() !== destDir.toLowerCase()) {
+    invalidateFolderSizesForPaths([outDir]);
+  } else {
+    invalidateFolderSizesForDir(destDir);
+    const parentOfOut = FileSystem.parentDir(outDir);
+    if (parentOfOut) invalidateFolderSizesForPaths([outDir, parentOfOut]);
+  }
   batch(() => {
     bumpRefreshTickAllWindows();
     if (options?.showWhenComplete && outDir) {
@@ -546,7 +550,7 @@ export async function extractSelectedArchiveItems(
         destDir,
         password,
       );
-      invalidateFolderSizesForDir(destDir);
+      invalidateFolderSizesForPaths(extracted.length > 0 ? extracted : [destDir]);
       bumpRefreshTickAllWindows();
       showNotice(
         extracted.length === 1

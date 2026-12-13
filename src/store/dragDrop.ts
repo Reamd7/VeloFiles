@@ -13,7 +13,7 @@ import {
   pinFolderPaths,
   tagPathsWithColor,
 } from "./actions";
-import { invalidateFolderSizesForDir } from "./folderSizes";
+import { invalidateFolderSizesForPaths } from "./folderSizes";
 import { addPathsToShelf, SHELF_DROP_SENTINEL } from "./shelf";
 import { isTagColor } from "./tags";
 import { currentWindowId, openWindows } from "./windows";
@@ -396,14 +396,7 @@ function handoffToExternalFileDrag(paths: string[]) {
   void Promise.resolve(OsShell.startExternalFileDrag(paths))
     .then((result) => {
       if (result && !result.cancelled) {
-        const parents = new Set<string>();
-        for (const p of paths) {
-          const parent = FileSystem.parentDir(p);
-          if (parent) parents.add(parent);
-        }
-        for (const dir of parents) {
-          invalidateFolderSizesForDir(dir);
-        }
+        invalidateFolderSizesForPaths(paths);
         bumpRefreshTickAllWindows();
       }
     })

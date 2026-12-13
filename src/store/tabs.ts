@@ -191,8 +191,8 @@ export const updateActiveTab = (updater: (tab: ExplorerTab) => ExplorerTab) =>
 export const updatePane = (pane: PaneId, updater: (state: PaneState) => PaneState) =>
   currentTabsStore().updatePane(pane, updater);
 
-export function bumpRefreshTick(pane?: PaneId) {
-  currentTabsStore().bumpRefreshTick(pane);
+export function bumpRefreshTick(pane?: PaneId, options?: { invalidateFolderSizes?: boolean }) {
+  currentTabsStore().bumpRefreshTick(pane, options);
 }
 
 /** Refreshes directory listings & drive capacities across all open Explorer windows (e.g. after a file mutation). */
@@ -243,7 +243,7 @@ export const goUp = (targetPane?: PaneId) => currentTabsStore().goUp(targetPane)
 export function refresh() {
   batch(() => {
     refreshGlobalDrives();
-    bumpRefreshTick();
+    bumpRefreshTick(undefined, { invalidateFolderSizes: true });
     bumpTrashVersion();
   });
 }

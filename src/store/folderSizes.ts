@@ -28,7 +28,18 @@ interface ActiveChannelJob {
 const activeChannels = new Map<string, ActiveChannelJob>();
 
 function normalizeKey(path: string): string {
-  return path.replace(/[\\/]+$/, "").toLowerCase();
+  return path.trim().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+function parentKeyOf(key: string): string | null {
+  const idx = key.lastIndexOf("\\");
+  if (idx <= 0) return null;
+  if (key.startsWith("\\\\")) {
+    const rest = key.slice(2);
+    const firstSep = rest.indexOf("\\");
+    if (firstSep === -1 || idx <= firstSep + 2) return null;
+  }
+  return key.slice(0, idx);
 }
 
 function setCacheEntry(key: string, entry: CachedFolderSize) {
@@ -123,11 +134,49 @@ export function cancelFolderSizeChannel(channel: string) {
 export function invalidateFolderSizesForDir(dirPath: string) {
   const dirKey = normalizeKey(dirPath);
   if (!dirKey) return;
-  const prefixBackslash = `${dirKey}\\`;
-  const prefixSlash = `${dirKey}/`;
+  const prefix = `${dirKey}\\`;
   let removed = false;
   for (const key of Array.from(sizeCache.keys())) {
-    if (key === dirKey || key.startsWith(prefixBackslash) || key.startsWith(prefixSlash)) {
+    if (key === dirKey || key.startsWith(prefix)) {
+      sizeCache.delete(key);
+      removed = true;
+    }
+  }
+  if (removed) {
+    _folderSizesVersion.update((n) => n + 1);
+  }
+}
+
+/**
+ * Surgically invalidates cached folder sizes for mutated `paths` (each path + its descendants)
+ * and their ancestor directories (exact ancestor keys only), preserving untouched sibling folders.
+ */
+export function invalidateFolderSizesForPaths(paths: readonly string[]) {
+  if (paths.length === 0 || sizeCache.size === 0) return;
+  const subtreeKeys: string[] = [];
+  const exactKeys = new Set<string>();
+  const seenTargets = new Set<string>();
+
+  for (const raw of paths) {
+    const key = normalizeKey(raw);
+    if (!key || seenTargets.has(key)) continue;
+    seenTargets.add(key);
+    subtreeKeys.push(key);
+    exactKeys.add(key);
+
+    let ancestor = parentKeyOf(key);
+    while (ancestor) {
+      exactKeys.add(ancestor);
+      ancestor = parentKeyOf(ancestor);
+    }
+  }
+
+  if (subtreeKeys.length === 0) return;
+  const prefixes = subtreeKeys.map((k) => `${k}\\`);
+
+  let removed = false;
+  for (const key of Array.from(sizeCache.keys())) {
+    if (exactKeys.has(key) || prefixes.some((prefix) => key.startsWith(prefix))) {
       sizeCache.delete(key);
       removed = true;
     }

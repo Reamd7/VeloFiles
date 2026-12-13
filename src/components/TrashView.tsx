@@ -8,6 +8,7 @@ import {
   activeTabId,
   bumpRefreshTick,
   currentWindowId,
+  invalidateFolderSizesForPaths,
   refreshGlobalDrives,
   trashVersion,
 } from "../store";
@@ -170,7 +171,14 @@ export function TrashView() {
     busy.set(true);
     statusBanner.set(null);
     try {
+      const idSet = new Set(ids);
+      const restoredPaths = rawItems()
+        .filter((it) => idSet.has(it.id) && it.originalPath)
+        .map((it) => it.originalPath);
       const restored = await OsShell.restoreTrashItems(ids);
+      if (restoredPaths.length > 0) {
+        invalidateFolderSizesForPaths(restoredPaths);
+      }
       selectedIds.set([]);
       anchorId.set(null);
       reloadNow();
