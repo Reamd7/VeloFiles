@@ -1,17 +1,115 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Returns `true` when `s` starts with a multi-character URI scheme such as `https:`, `mailto:`,
+/// `ms-settings:`, `shell:`, or `file:` (excluding single-letter Windows drive prefixes like `C:\`).
+#[allow(dead_code)]
+pub(crate) fn has_uri_scheme(s: &str) -> bool {
+    let Some((scheme, _)) = s.split_once(':') else {
+        return false;
+    };
+    scheme.len() >= 2
+        && scheme.as_bytes()[0].is_ascii_alphabetic()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+/// Validates and normalizes a target path or URI for Windows shell execution, resolving the
+/// working directory (`lpDirectory`) to the target's parent folder (or the target itself if it is
+/// a directory) so portable executables see their sibling config/data files just like Explorer.
+#[allow(dead_code)]
+pub(crate) fn prepare_shell_launch(raw: &str) -> Result<(String, Option<PathBuf>), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Cannot open an empty path.".to_owned());
+    }
+    if has_uri_scheme(trimmed) {
+        return Ok((trimmed.to_owned(), None));
+    }
+    let norm = trimmed.replace('/', "\\");
+    let p = Path::new(&norm);
+    if !norm.starts_with("::")
+        && (p.is_absolute() || norm.contains('\\') || norm.starts_with('.'))
+        && !p.exists()
+    {
+        return Err(format!("“{raw}” does not exist."));
+    }
+    let working_dir = if p.is_dir() {
+        Some(p.to_path_buf())
+    } else {
+        p.parent()
+            .filter(|parent| !parent.as_os_str().is_empty() && parent.is_dir())
+            .map(Path::to_path_buf)
+    };
+    Ok((norm, working_dir))
+}
+
 pub fn open_external(path: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        Command::new("cmd")
-            .args(["/C", "start", "", path])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
+        use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+        };
+        use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_SHOWNORMAL};
+        use windows::core::{HRESULT, PCWSTR};
+
+        let (target, working_dir) = prepare_shell_launch(path)?;
+        let owner_raw = unsafe { GetForegroundWindow() }.0 as isize;
+        let display = path.to_owned();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
+
+        std::thread::Builder::new()
+            .name("os-shell-open".to_owned())
+            .spawn(move || {
+                struct ComGuard(bool);
+                impl Drop for ComGuard {
+                    fn drop(&mut self) {
+                        if self.0 {
+                            unsafe { CoUninitialize() };
+                        }
+                    }
+                }
+
+                let hr = unsafe {
+                    CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+                };
+                let _com = ComGuard(hr.is_ok());
+
+                let file_w = wide(&target);
+                let dir_w = working_dir.as_ref().map(|d| wide(&d.to_string_lossy()));
+                let mut sei = SHELLEXECUTEINFOW {
+                    cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                    fMask: SEE_MASK_NOASYNC,
+                    hwnd: HWND(owner_raw as *mut _),
+                    lpVerb: PCWSTR::null(),
+                    lpFile: PCWSTR(file_w.as_ptr()),
+                    lpDirectory: dir_w
+                        .as_ref()
+                        .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+                    nShow: SW_SHOWNORMAL.0,
+                    ..Default::default()
+                };
+
+                let out = match unsafe { ShellExecuteExW(&mut sei) } {
+                    Ok(()) => Ok(()),
+                    Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(()),
+                    Err(e) => {
+                        let msg = format!("Could not open “{display}”: {e}");
+                        crate::logging::write_log("warn", "open_external", &msg);
+                        Err(msg)
+                    }
+                };
+                let _ = tx.send(out);
+            })
             .map_err(|e| format!("Could not open “{path}”: {e}"))?;
-        Ok(())
+
+        match rx.recv_timeout(std::time::Duration::from_millis(500)) {
+            Ok(res) => res,
+            Err(_) => Ok(()),
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -37,10 +135,14 @@ pub fn open_with_dialog(path: &str) -> Result<(), String> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        Command::new("rundll32.exe")
-            .args(["shell32.dll,OpenAs_RunDLL", path])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
+        let norm = path.trim().replace('/', "\\");
+        let mut cmd = Command::new("rundll32.exe");
+        cmd.args(["shell32.dll,OpenAs_RunDLL", &norm])
+            .creation_flags(CREATE_NO_WINDOW);
+        if let Ok(dir) = resolve_target_dir(&norm) {
+            cmd.current_dir(dir);
+        }
+        cmd.spawn()
             .map_err(|e| format!("Could not open “Open with” dialog for “{path}”: {e}"))?;
         Ok(())
     }
@@ -558,5 +660,106 @@ pub fn pick_folder(initial_dir: &str, title: &str) -> Result<Option<String>, Str
     {
         let _ = (initial_dir, title);
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepare_shell_launch_preserves_uris_without_working_dir() {
+        for uri in [
+            "https://github.com/shixiaozhong/VeloFiles",
+            "ms-settings:",
+            "mailto:test@example.com",
+        ] {
+            let (target, dir) = prepare_shell_launch(uri).unwrap();
+            assert_eq!(target, uri);
+            assert_eq!(dir, None);
+        }
+    }
+
+    #[test]
+    fn prepare_shell_launch_rejects_empty_and_missing_explicit_paths() {
+        assert!(prepare_shell_launch("   ").is_err());
+        assert!(prepare_shell_launch(r"Z:\definitely_missing_velofiles_dir\app.exe").is_err());
+    }
+
+    #[test]
+    fn prepare_shell_launch_resolves_parent_dir_and_normalizes_slashes() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("velofiles_prepare_launch_{stamp}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("app.exe");
+        std::fs::write(&file, b"stub").unwrap();
+
+        let forward = file.to_string_lossy().replace('\\', "/");
+        let (target, working_dir) = prepare_shell_launch(&forward).unwrap();
+        assert!(!target.contains('/'));
+        assert_eq!(working_dir.as_deref(), Some(dir.as_path()));
+
+        let (_, dir_working) = prepare_shell_launch(&dir.to_string_lossy()).unwrap();
+        assert_eq!(dir_working.as_deref(), Some(dir.as_path()));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn open_external_launches_script_in_its_parent_working_directory() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("velofiles_open_cwd_{stamp}"));
+        let sub = root.join("子目录 & (1)");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        std::fs::write(sub.join("sibling.conf"), "config-ok").unwrap();
+        let script = sub.join("数据更新_probe.cmd");
+        std::fs::write(
+            &script,
+            "@echo off\r\nchcp 65001 >nul\r\ncd > cwd.txt\r\nif exist sibling.conf copy /Y sibling.conf loaded.txt >nul\r\n",
+        )
+        .unwrap();
+
+        assert_ne!(
+            std::env::current_dir().ok().as_deref(),
+            Some(sub.as_path()),
+            "test process CWD must differ from script parent directory"
+        );
+
+        open_external(&script.to_string_lossy()).unwrap();
+
+        let cwd_file = sub.join("cwd.txt");
+        let loaded_file = sub.join("loaded.txt");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if loaded_file
+                .metadata()
+                .is_ok_and(|m| m.len() > 0)
+                && cwd_file.metadata().is_ok_and(|m| m.len() > 0)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+
+        let loaded = std::fs::read_to_string(&loaded_file)
+            .expect("script should find sibling.conf via working directory");
+        assert_eq!(loaded.trim(), "config-ok");
+
+        let reported_cwd = std::fs::read_to_string(&cwd_file)
+            .expect("script should write its working directory to cwd.txt");
+        assert_eq!(
+            std::fs::canonicalize(reported_cwd.trim()).unwrap(),
+            std::fs::canonicalize(&sub).unwrap()
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

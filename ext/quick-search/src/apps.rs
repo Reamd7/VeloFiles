@@ -49,19 +49,119 @@ pub fn scan_applications() -> Vec<AppRecord> {
     apps
 }
 
+/// Returns `true` when `s` starts with a multi-character URI scheme such as `ms-settings:` or
+/// `https:` (excluding single-letter Windows drive prefixes like `C:\`).
+#[allow(dead_code)]
+fn has_uri_scheme(s: &str) -> bool {
+    let Some((scheme, _)) = s.split_once(':') else {
+        return false;
+    };
+    scheme.len() >= 2
+        && scheme.as_bytes()[0].is_ascii_alphabetic()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+/// Validates and normalizes an app/shortcut/URI launch target and resolves its working directory
+/// (`lpDirectory`) to the parent folder for local executables/shortcuts.
+#[allow(dead_code)]
+pub(crate) fn prepare_app_launch(raw: &str) -> Result<(String, Option<PathBuf>), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Cannot launch an empty target.".to_owned());
+    }
+    if has_uri_scheme(trimmed) {
+        return Ok((trimmed.to_owned(), None));
+    }
+    let norm = trimmed.replace('/', "\\");
+    let p = Path::new(&norm);
+    if !norm.starts_with("::")
+        && (p.is_absolute() || norm.contains('\\') || norm.starts_with('.'))
+        && !p.exists()
+    {
+        return Err(format!("“{raw}” does not exist."));
+    }
+    let working_dir = if p.is_dir() {
+        Some(p.to_path_buf())
+    } else {
+        p.parent()
+            .filter(|parent| !parent.as_os_str().is_empty() && parent.is_dir())
+            .map(Path::to_path_buf)
+    };
+    Ok((norm, working_dir))
+}
+
+#[cfg(windows)]
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
 /// Launches an application, `.lnk` shortcut, `.url`, or shell URI (`ms-settings:`) without flashing a console.
 pub fn launch_app(target: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        use std::process::Command;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        Command::new("cmd")
-            .args(["/C", "start", "", target])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+        };
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_SHOWNORMAL};
+        use windows::core::PCWSTR;
+
+        let (resolved_target, working_dir) = prepare_app_launch(target)?;
+        let owner_raw = unsafe { GetForegroundWindow() }.0 as isize;
+        let display = target.to_owned();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
+
+        std::thread::Builder::new()
+            .name("quick-search-launch".to_owned())
+            .spawn(move || {
+                struct ComGuard(bool);
+                impl Drop for ComGuard {
+                    fn drop(&mut self) {
+                        if self.0 {
+                            unsafe { CoUninitialize() };
+                        }
+                    }
+                }
+
+                let hr = unsafe {
+                    CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+                };
+                let _com = ComGuard(hr.is_ok());
+
+                let file_w = wide(&resolved_target);
+                let dir_w = working_dir.as_ref().map(|d| wide(&d.to_string_lossy()));
+                let res = unsafe {
+                    ShellExecuteW(
+                        HWND(owner_raw as *mut _),
+                        PCWSTR::null(),
+                        PCWSTR(file_w.as_ptr()),
+                        PCWSTR::null(),
+                        dir_w
+                            .as_ref()
+                            .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+                        SW_SHOWNORMAL,
+                    )
+                };
+
+                let code = res.0 as isize;
+                let out = if code > 32 {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "Failed to launch “{display}” (ShellExecuteW error code {code})"
+                    ))
+                };
+                let _ = tx.send(out);
+            })
             .map_err(|e| format!("Failed to launch “{target}”: {e}"))?;
-        Ok(())
+
+        match rx.recv_timeout(std::time::Duration::from_millis(500)) {
+            Ok(res) => res,
+            Err(_) => Ok(()),
+        }
     }
     #[cfg(not(windows))]
     {
@@ -414,4 +514,40 @@ fn builtin_system_tools() -> &'static [(&'static str, &'static str, &'static str
         ("Disk Management", "diskmgmt.msc", "diskmgmt partition 磁盘管理", "System Tool"),
         ("File Explorer (Windows)", "explorer.exe", "explorer 资源管理器", "System Tool"),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepare_app_launch_handles_uris_bare_tools_and_local_files() {
+        let (uri, uri_dir) = prepare_app_launch("ms-settings:").unwrap();
+        assert_eq!(uri, "ms-settings:");
+        assert_eq!(uri_dir, None);
+
+        for tool in ["wt.exe", "devmgmt.msc"] {
+            let (target, dir) = prepare_app_launch(tool).unwrap();
+            assert_eq!(target, tool);
+            assert_eq!(dir, None);
+        }
+
+        assert!(prepare_app_launch("   ").is_err());
+        assert!(prepare_app_launch(r"Z:\definitely_missing_velofiles_app\tool.exe").is_err());
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("velofiles_launch_app_{stamp}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("portable.exe");
+        std::fs::write(&exe, b"stub").unwrap();
+
+        let (resolved, working_dir) = prepare_app_launch(&exe.to_string_lossy()).unwrap();
+        assert_eq!(resolved, exe.to_string_lossy());
+        assert_eq!(working_dir.as_deref(), Some(dir.as_path()));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
