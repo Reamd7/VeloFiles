@@ -5,7 +5,7 @@ import { OsShell, type SystemIconRequest, type SystemIconResult } from "os-shell
 import { isArchiveView } from "../archivePath";
 import { fileIconForEntry } from "../format";
 import { iconStyle } from "../store";
-import { Icon } from "../ui";
+import { Icon, type IconName, type IconTone } from "../ui";
 import { GitStatusBadgeOverlay } from "./GitStatusBadge";
 
 // Client-side cache so repeated rows of the same extension never cross FFI twice.
@@ -18,8 +18,12 @@ const pendingSignals = new Map<string, Signal<number>>();
 const queuedRequests = new Map<string, SystemIconRequest>();
 const inFlightKeys = new Set<string>();
 
+function isPerEntryJsIconKey(key: string): boolean {
+  return key.startsWith("file:") || key.startsWith("dir:") || key.startsWith("dir-sm:");
+}
+
 function setJsIconCache(key: string, uri: string | null) {
-  if (key.startsWith("file:")) {
+  if (isPerEntryJsIconKey(key)) {
     if (!jsIconCache.has(key)) {
       if (perFileCachedCount >= MAX_PER_FILE_JS_ICON_CACHE) {
         trimSystemIconCache();
@@ -30,10 +34,10 @@ function setJsIconCache(key: string, uri: string | null) {
   jsIconCache.set(key, uri);
 }
 
-/** Drops cached per-file icons (`.exe`/`.lnk`/`.ico`) while keeping folder & extension icons warm. */
+/** Drops cached per-file & custom-folder icons while keeping generic folder & extension icons warm. */
 export function trimSystemIconCache() {
   for (const key of jsIconCache.keys()) {
-    if (key.startsWith("file:")) {
+    if (isPerEntryJsIconKey(key)) {
       jsIconCache.delete(key);
     }
   }
@@ -50,24 +54,44 @@ function iconCacheKeyForParts(
   path: string,
   isDir: boolean,
   extension: string,
+  hasCustomIcon?: boolean | null,
+  smallDirIcon?: boolean,
 ): { key: string; isPerFile: boolean } | null {
   const ext = extension.toLowerCase();
   const isPerFile = !isDir && PER_FILE_EXTS.has(ext);
   if (isPerFile && isArchiveView(path)) {
     return null;
   }
-  const key = isDir
-    ? "__dir__"
-    : isPerFile
-      ? `file:${path.toLowerCase()}`
-      : ext
-        ? `ext:${ext}`
-        : "__file__";
-  return { key, isPerFile };
+  const isCustomDir =
+    isDir &&
+    Boolean(hasCustomIcon) &&
+    path.length > 0 &&
+    !isArchiveView(path) &&
+    !path.startsWith("\\\\") &&
+    !path.startsWith("//");
+  const key = isCustomDir
+    ? `${smallDirIcon ? "dir-sm" : "dir"}:${path.toLowerCase()}`
+    : isDir
+      ? "__dir__"
+      : isPerFile
+        ? `file:${path.toLowerCase()}`
+        : ext
+          ? `ext:${ext}`
+          : "__file__";
+  return { key, isPerFile: isPerFile || isCustomDir };
 }
 
-function iconCacheKey(entry: FileEntry): { key: string; isPerFile: boolean } | null {
-  return iconCacheKeyForParts(entry.path, entry.isDir, entry.extension);
+function iconCacheKey(
+  entry: FileEntry,
+  smallDirIcon?: boolean,
+): { key: string; isPerFile: boolean } | null {
+  return iconCacheKeyForParts(
+    entry.path,
+    entry.isDir,
+    entry.extension,
+    entry.hasCustomIcon,
+    smallDirIcon,
+  );
 }
 
 function scheduleBatchFlush() {
@@ -167,12 +191,12 @@ export function prewarmCommonSystemIcons() {
 
 /** Background-warms a list of file/app paths (e.g. top Quick Launcher apps) without blocking UI. */
 export function prewarmSystemIconPaths(
-  items: { path: string; isDir?: boolean; extension: string }[],
+  items: { path: string; isDir?: boolean; extension: string; hasCustomIcon?: boolean | null }[],
 ) {
   for (const it of items) {
     if (!it.path) continue;
     const isDir = Boolean(it.isDir);
-    const info = iconCacheKeyForParts(it.path, isDir, it.extension);
+    const info = iconCacheKeyForParts(it.path, isDir, it.extension, it.hasCustomIcon);
     if (!info) continue;
     enqueueIconRequest(info.key, it.path, isDir, it.extension);
   }
@@ -187,8 +211,10 @@ export function resolveSystemIconByPathAsync(
   path: string,
   isDir: boolean,
   extension: string,
+  hasCustomIcon?: boolean | null,
+  smallDirIcon?: boolean,
 ): string | null {
-  const info = iconCacheKeyForParts(path, isDir, extension);
+  const info = iconCacheKeyForParts(path, isDir, extension, hasCustomIcon, smallDirIcon);
   if (!info) return null;
   const { key } = info;
   if (jsIconCache.has(key)) {
@@ -205,8 +231,16 @@ export function resolveSystemIconByPathAsync(
   return null;
 }
 
-function resolveSystemIconAsync(entry: FileEntry): string | null {
-  return resolveSystemIconByPathAsync(entry.path, entry.isDir, entry.extension);
+function resolveSystemIconAsync(entry: FileEntry, size: number): string | null {
+  // Windows 11 uses borderless standalone glyphs for 16px-20px small icons (Details rows, Sidebar)
+  // and folder-backed icons for 32px+ large icons (Grid view, Quick Look).
+  return resolveSystemIconByPathAsync(
+    entry.path,
+    entry.isDir,
+    entry.extension,
+    entry.hasCustomIcon,
+    size <= 22,
+  );
 }
 
 /**
@@ -225,7 +259,7 @@ export function FileEntryIcon(props: {
     const entry = props.entry;
     const isPerFile = !entry.isDir && PER_FILE_EXTS.has(entry.extension.toLowerCase());
     if (iconStyle() === "system" || isPerFile) {
-      return resolveSystemIconAsync(entry);
+      return resolveSystemIconAsync(entry, size());
     }
     return null;
   };
@@ -235,21 +269,66 @@ export function FileEntryIcon(props: {
       class="relative shrink-0 items-center justify-center"
       style={{ width: size(), height: size() }}
     >
+      <View
+        class={`size-full items-center justify-center ${props.entry.isHidden ? "opacity-50" : ""}`}
+      >
+        <If
+          when={sysUri()}
+          else={<Icon name={lucide().name} size={size()} tone={lucide().tone} />}
+        >
+          {(uri) => (
+            <Image
+              src={uri()}
+              accessibilityElementsHidden
+              class="object-contain"
+              style={{ width: size(), height: size() }}
+            />
+          )}
+        </If>
+      </View>
+      <If when={props.showGitBadge !== false}>
+        <GitStatusBadgeOverlay path={props.entry.path} iconSize={size()} />
+      </If>
+    </View>
+  );
+}
+
+/**
+ * Renders a Sidebar / Home folder shortcut icon synced with the "File Icons" setting:
+ * - `"system"` (default): extracts the native Windows Shell folder icon (Known Folders, OneDrive, custom icons).
+ * - `"lucide"`: renders the crisp Lucide vector fallback icon.
+ */
+export function FolderShortcutIcon(props: {
+  path: string;
+  size?: number;
+  systemSize?: number;
+  fallbackIcon: IconName;
+  fallbackTone?: IconTone;
+}) {
+  const lucideSize = () => props.size ?? 16;
+  const boxSize = () => props.systemSize ?? lucideSize();
+  const sysUri = () => {
+    if (iconStyle() !== "system" || !props.path) return null;
+    return resolveSystemIconByPathAsync(props.path, true, "", true, boxSize() <= 22);
+  };
+
+  return (
+    <View
+      class="shrink-0 items-center justify-center"
+      style={{ width: boxSize(), height: boxSize() }}
+    >
       <If
         when={sysUri()}
-        else={<Icon name={lucide().name} size={size()} tone={lucide().tone} />}
+        else={<Icon name={props.fallbackIcon} size={lucideSize()} tone={props.fallbackTone} />}
       >
         {(uri) => (
           <Image
             src={uri()}
             accessibilityElementsHidden
             class="object-contain"
-            style={{ width: size(), height: size() }}
+            style={{ width: boxSize(), height: boxSize() }}
           />
         )}
-      </If>
-      <If when={props.showGitBadge !== false}>
-        <GitStatusBadgeOverlay path={props.entry.path} iconSize={size()} />
       </If>
     </View>
   );

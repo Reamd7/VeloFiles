@@ -42,6 +42,9 @@ pub struct FileEntry {
     pub extension: String,
     /// Semantic category for icon and type display.
     pub kind: FileKind,
+    /// `Some(true)` on Windows when a directory carries `READONLY` or `SYSTEM` attributes
+    /// (indicating Windows Shell / `desktop.ini` / cloud provider custom folder icons).
+    pub has_custom_icon: Option<bool>,
 }
 
 /// Result of listing a directory.

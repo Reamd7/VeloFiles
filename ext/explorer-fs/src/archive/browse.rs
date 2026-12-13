@@ -211,6 +211,7 @@ pub fn list_archive_dir(
                 modified_ms: archive_modified_ms,
                 kind: crate::ops::classify_kind(is_dir, &ext),
                 extension: ext,
+                has_custom_icon: None,
             }
         })
         .collect();

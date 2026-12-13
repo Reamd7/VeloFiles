@@ -228,6 +228,7 @@ fn build_archive_file_entry(
         modified_ms,
         extension,
         kind,
+        has_custom_icon: None,
     }
 }
 
@@ -260,6 +261,7 @@ fn build_disk_file_entry(path: &Path) -> Option<FileEntry> {
         modified_ms,
         extension,
         kind,
+        has_custom_icon: None,
     })
 }
 

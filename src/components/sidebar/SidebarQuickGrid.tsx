@@ -16,7 +16,8 @@ import {
   setKeyboardZone,
   type FavoriteFolder,
 } from "../../store";
-import { ContextMenu, Icon, MenuItem, MenuSeparator, MOTION_CLASSES, Text } from "../../ui";
+import { ContextMenu, MenuItem, MenuSeparator, MOTION_CLASSES, Text } from "../../ui";
+import { FolderShortcutIcon } from "../FileEntryIcon";
 import {
   normalizeSidebarPath,
   quickTone,
@@ -136,10 +137,12 @@ export function SidebarQuickGrid(props: {
                                     : "border-transparent hover:bg-sidebar-accent active:bg-accent"
                               } ${MOTION_CLASSES.hoverWash}`}
                             >
-                              <Icon
-                                name={quickAccessIcon(cell().item.id ?? "folder")}
+                              <FolderShortcutIcon
+                                path={cell().item.path}
                                 size={18}
-                                tone={quickTone(cell().item.id)}
+                                systemSize={20}
+                                fallbackIcon={quickAccessIcon(cell().item.id ?? "folder")}
+                                fallbackTone={quickTone(cell().item.id)}
                               />
                               <Text class="truncate text-xs text-sidebar-foreground">
                                 {localizedQuickAccessLabel(cell().item.id, cell().item.label)}

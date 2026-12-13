@@ -87,7 +87,9 @@ function SvgGridThumbnail(props: {
       <View class={`relative ${props.thumbClass} items-center justify-end`}>
         <View
           testID="grid-svg-thumbnail"
-          class="size-full items-center justify-center overflow-hidden rounded-md border border-border/60 bg-white p-1"
+          class={`size-full items-center justify-center overflow-hidden rounded-md border border-border/60 bg-white p-1 ${
+            props.entry.isHidden ? "opacity-50" : ""
+          }`}
         >
           <Image
             src={readyUrl()}
@@ -354,7 +356,9 @@ export function FileGridList(props: {
                                           src={pathToFileUrl(entry().path)}
                                           onError={() => markThumbnailFailed(entry().path)}
                                           style={{ objectPosition: "center bottom" }}
-                                          class="size-full object-contain"
+                                          class={`size-full object-contain ${
+                                            entry().isHidden ? "opacity-50" : ""
+                                          }`}
                                         />
                                         <GitStatusBadgeOverlay
                                           path={entry().path}

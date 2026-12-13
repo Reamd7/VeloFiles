@@ -39,6 +39,7 @@ import {
   Text,
   TruncatedText,
 } from "../../ui";
+import { FolderShortcutIcon } from "../FileEntryIcon";
 import {
   normalizeSidebarPath,
   quickTone,
@@ -409,10 +410,12 @@ export function SidebarFavoritesSection(props: {
                                       : "border-transparent hover:bg-sidebar-accent active:bg-accent"
                                 } ${MOTION_CLASSES.hoverWash}`}
                               >
-                                <Icon
-                                  name={quickAccessIcon(entry().item.id ?? "folder")}
+                                <FolderShortcutIcon
+                                  path={entry().item.path}
                                   size={14}
-                                  tone={quickTone(entry().item.id)}
+                                  systemSize={16}
+                                  fallbackIcon={quickAccessIcon(entry().item.id ?? "folder")}
+                                  fallbackTone={quickTone(entry().item.id)}
                                 />
                                 <TruncatedText
                                   text={localizedQuickAccessLabel(

@@ -1499,11 +1499,13 @@ mod tests {
 
         let root = make_temp_dir("protected_os_files");
         let normal = root.join("photo.jpg");
+        let dot_dir = root.join(".cargo");
         let hidden_only = root.join("secret.txt");
         let desktop_ini = root.join("desktop.ini");
         let system_only = root.join("Pictures");
 
         fs::write(&normal, "img").unwrap();
+        fs::create_dir(&dot_dir).unwrap();
         fs::write(&hidden_only, "hidden").unwrap();
         fs::write(&desktop_ini, "[.ShellClassInfo]\r\n").unwrap();
         fs::create_dir(&system_only).unwrap();
@@ -1517,6 +1519,7 @@ mod tests {
         let without_hidden = ops::list_dir(&root_str, false).unwrap();
         let names_off: Vec<&str> = without_hidden.entries.iter().map(|e| e.name.as_str()).collect();
         assert!(names_off.contains(&"photo.jpg"));
+        assert!(names_off.contains(&".cargo"));
         assert!(names_off.contains(&"Pictures"));
         assert!(!names_off.contains(&"secret.txt"));
         assert!(!names_off.contains(&"desktop.ini"));
@@ -1524,9 +1527,26 @@ mod tests {
         let with_hidden = ops::list_dir(&root_str, true).unwrap();
         let names_on: Vec<&str> = with_hidden.entries.iter().map(|e| e.name.as_str()).collect();
         assert!(names_on.contains(&"photo.jpg"));
+        assert!(names_on.contains(&".cargo"));
         assert!(names_on.contains(&"Pictures"));
         assert!(names_on.contains(&"secret.txt"));
         assert!(!names_on.contains(&"desktop.ini"));
+        assert!(
+            !with_hidden
+                .entries
+                .iter()
+                .find(|e| e.name == ".cargo")
+                .unwrap()
+                .is_hidden
+        );
+        assert!(
+            with_hidden
+                .entries
+                .iter()
+                .find(|e| e.name == "secret.txt")
+                .unwrap()
+                .is_hidden
+        );
 
         // Clear attributes before cleanup so remove_dir_all always succeeds cleanly.
         const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;

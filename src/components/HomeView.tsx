@@ -27,6 +27,7 @@ import {
   ProgressBar,
   Text,
 } from "../ui";
+import { FolderShortcutIcon } from "./FileEntryIcon";
 
 function favoriteTone(id: string): IconTone {
   switch (id) {
@@ -84,10 +85,12 @@ export function HomeView(props: { pane: PaneId }) {
                   }}
                   class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
                 >
-                  <Icon
-                    name={quickAccessIcon(item().id ?? "folder")}
+                  <FolderShortcutIcon
+                    path={item().path}
                     size={24}
-                    tone={favoriteTone(item().id ?? "folder")}
+                    systemSize={26}
+                    fallbackIcon={quickAccessIcon(item().id ?? "folder")}
+                    fallbackTone={favoriteTone(item().id ?? "folder")}
                   />
                   <Text class="truncate text-[13px] font-medium text-foreground">
                     {itemLabel()}
@@ -111,7 +114,13 @@ export function HomeView(props: { pane: PaneId }) {
                       }}
                       class={`w-28 items-center justify-center gap-2 rounded-lg border border-border bg-background/70 px-3 py-4 hover:bg-muted active:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress}`}
                     >
-                      <Icon name="folder" size={24} tone="folder" />
+                      <FolderShortcutIcon
+                        path={fav().path}
+                        size={24}
+                        systemSize={26}
+                        fallbackIcon={quickAccessIcon(fav().id ?? "folder")}
+                        fallbackTone={favoriteTone(fav().id ?? "folder")}
+                      />
                       <Text class="truncate text-[13px] font-medium text-foreground">
                         {favLabel()}
                       </Text>

@@ -137,17 +137,16 @@ fn walk_dir_stats(dir: &Path) -> (f64, u32, u32) {
 }
 
 fn is_path_hidden(name: &str, meta: &fs::Metadata) -> bool {
-    if name.starts_with('.') {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-        if meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
-            return true;
-        }
+        let _ = name;
+        (meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN) != 0
     }
-    let _ = meta;
-    false
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        name.starts_with('.')
+    }
 }

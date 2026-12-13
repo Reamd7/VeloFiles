@@ -154,6 +154,7 @@ pub fn list_dir(path: &str, show_hidden: bool) -> Result<DirListing, String> {
         };
 
         let kind = classify_kind(is_dir, &extension);
+        let has_custom_icon = has_custom_folder_icon(is_dir, meta.as_ref());
 
         entries.push(FileEntry {
             name,
@@ -164,6 +165,7 @@ pub fn list_dir(path: &str, show_hidden: bool) -> Result<DirListing, String> {
             modified_ms,
             extension,
             kind,
+            has_custom_icon,
         });
     }
 
@@ -203,6 +205,7 @@ pub fn stat_entries(paths: &[String]) -> Vec<FileEntry> {
                 .unwrap_or_default()
         };
         let kind = classify_kind(is_dir, &extension);
+        let has_custom_icon = has_custom_folder_icon(is_dir, Some(&meta));
         entries.push(FileEntry {
             name,
             path: p.to_string_lossy().into_owned(),
@@ -212,6 +215,7 @@ pub fn stat_entries(paths: &[String]) -> Vec<FileEntry> {
             modified_ms,
             extension,
             kind,
+            has_custom_icon,
         });
     }
     entries
@@ -752,22 +756,44 @@ fn is_protected_system_entry(meta: Option<&fs::Metadata>) -> bool {
     false
 }
 
-fn is_entry_hidden(name: &str, meta: Option<&fs::Metadata>) -> bool {
-    if name.starts_with('.') {
-        return true;
+/// On Windows, Explorer only queries custom folder icons (`desktop.ini`, Known Folders, OneDrive,
+/// etc.) for directories carrying `FILE_ATTRIBUTE_READONLY` (0x1) or `FILE_ATTRIBUTE_SYSTEM` (0x4).
+/// Checking the already-loaded metadata flags adds zero extra filesystem syscalls.
+fn has_custom_folder_icon(is_dir: bool, meta: Option<&fs::Metadata>) -> Option<bool> {
+    if !is_dir {
+        return None;
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
+        const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
         if let Some(m) = meta {
-            if m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
-                return true;
+            if (m.file_attributes() & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM)) != 0 {
+                return Some(true);
             }
         }
     }
     let _ = meta;
-    false
+    None
+}
+
+fn is_entry_hidden(name: &str, meta: Option<&fs::Metadata>) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        let _ = name;
+        if let Some(m) = meta {
+            return (m.file_attributes() & FILE_ATTRIBUTE_HIDDEN) != 0;
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        name.starts_with('.')
+    }
 }
 
 #[cfg(test)]

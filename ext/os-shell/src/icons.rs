@@ -24,11 +24,15 @@ fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Releases cached per-file icons (`file:*`) while preserving folder & extension icons,
-/// and shrinks the underlying map allocation.
+fn is_per_entry_cache_key(key: &str) -> bool {
+    key.starts_with("file:") || key.starts_with("dir:") || key.starts_with("dir-sm:")
+}
+
+/// Releases cached per-file and per-folder icons (`file:*`, `dir:*`, `dir-sm:*`) while preserving
+/// generic folder & extension icons, and shrinks the underlying map allocation.
 pub fn trim_icon_cache() {
     if let Ok(mut cache) = icon_cache().lock() {
-        cache.retain(|k, _| !k.starts_with("file:"));
+        cache.retain(|k, _| !is_per_entry_cache_key(k));
         cache.shrink_to_fit();
     }
 }
@@ -126,13 +130,31 @@ pub fn base64_encode(input: &[u8]) -> String {
 
 #[cfg(windows)]
 pub fn extract_system_icon(path: &str, is_dir: bool, extension: &str) -> Option<String> {
+    extract_system_icon_inner(path, is_dir, extension, false, false)
+}
+
+#[cfg(windows)]
+fn extract_system_icon_inner(
+    path: &str,
+    is_dir: bool,
+    extension: &str,
+    custom_dir: bool,
+    small_icon: bool,
+) -> Option<String> {
     let ext = extension.to_ascii_lowercase();
     let per_file = !is_dir
         && matches!(
             ext.as_str(),
             "exe" | "ico" | "lnk" | "url" | "cur" | "scr" | "appref-ms"
         );
-    let cache_key = if is_dir {
+    let per_dir = is_dir && custom_dir && !path.is_empty();
+    let cache_key = if per_dir {
+        if small_icon {
+            format!("dir-sm:{}", path.to_ascii_lowercase())
+        } else {
+            format!("dir:{}", path.to_ascii_lowercase())
+        }
+    } else if is_dir {
         "__dir__".to_owned()
     } else if per_file {
         format!("file:{path}")
@@ -148,12 +170,12 @@ pub fn extract_system_icon(path: &str, is_dir: bool, extension: &str) -> Option<
         }
     }
 
-    let result = query_win32_icon(path, is_dir, &ext, per_file);
+    let result = query_win32_icon(path, is_dir, &ext, per_file || per_dir, small_icon);
     if let Ok(mut cache) = icon_cache().lock() {
-        if per_file {
-            let per_file_count = cache.keys().filter(|k| k.starts_with("file:")).count();
-            if per_file_count >= MAX_PER_FILE_ICON_CACHE {
-                cache.retain(|k, _| !k.starts_with("file:"));
+        if per_file || per_dir {
+            let per_entry_count = cache.keys().filter(|k| is_per_entry_cache_key(k)).count();
+            if per_entry_count >= MAX_PER_FILE_ICON_CACHE {
+                cache.retain(|k, _| !is_per_entry_cache_key(k));
             }
         }
         cache.insert(cache_key, result.clone());
@@ -173,7 +195,10 @@ pub fn extract_system_icons_batch(requests: Vec<SystemIconRequest>) -> Vec<Syste
             });
             continue;
         }
-        let uri = extract_system_icon(&req.path, req.is_dir, &req.extension);
+        let small_dir = req.is_dir && req.key.starts_with("dir-sm:");
+        let custom_dir = small_dir || (req.is_dir && req.key.starts_with("dir:"));
+        let uri =
+            extract_system_icon_inner(&req.path, req.is_dir, &req.extension, custom_dir, small_dir);
         seen.insert(req.key.clone(), uri.clone());
         results.push(SystemIconResult { key: req.key, uri });
     }
@@ -192,9 +217,16 @@ pub fn extract_system_icons_batch(requests: Vec<SystemIconRequest>) -> Vec<Syste
 }
 
 #[cfg(windows)]
-fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Option<String> {
+fn query_win32_icon(
+    path: &str,
+    is_dir: bool,
+    ext: &str,
+    per_file: bool,
+    small_icon: bool,
+) -> Option<String> {
     const SHGFI_ICON: u32 = 0x0000_0100;
     const SHGFI_LARGEICON: u32 = 0x0000_0000;
+    const SHGFI_SMALLICON: u32 = 0x0000_0001;
     const SHGFI_USEFILEATTRIBUTES: u32 = 0x0000_0010;
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
@@ -259,9 +291,14 @@ fn query_win32_icon(path: &str, is_dir: bool, ext: &str, per_file: bool) -> Opti
     // Only per-file executable/shortcut types (.exe, .lnk, .ico, ...) on local paths need to open
     // the real file. UNC/WSL paths and regular extensions use SHGFI_USEFILEATTRIBUTES for instant
     // registry-only lookup so offline network shares or WSL mounts never stall worker threads.
+    let size_flag = if small_icon {
+        SHGFI_SMALLICON
+    } else {
+        SHGFI_LARGEICON
+    };
     let is_unc_or_wsl = path.starts_with(r"\\") || path.starts_with("//");
     let (query_path, attrs, flags) = if per_file && !is_unc_or_wsl && Path::new(path).exists() {
-        (path.replace('/', "\\"), 0, SHGFI_ICON | SHGFI_LARGEICON)
+        (path.replace('/', "\\"), 0, SHGFI_ICON | size_flag)
     } else if is_dir {
         (
             "folder".to_owned(),

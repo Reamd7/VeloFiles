@@ -520,6 +520,27 @@ mod tests {
             assert!(batch[0].uri.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
             assert!(batch[1].uri.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
             assert_eq!(batch[1].uri, batch[2].uri);
+
+            // Custom-icon folders (`dir:*`) query the real directory path via SHGetFileInfoW.
+            if let Ok(profile) = std::env::var("USERPROFILE") {
+                let pictures = format!(r"{profile}\Pictures");
+                if std::path::Path::new(&pictures).is_dir() {
+                    let custom = icons::extract_system_icons_batch(vec![SystemIconRequest {
+                        key: format!("dir:{}", pictures.to_ascii_lowercase()),
+                        path: pictures,
+                        is_dir: true,
+                        extension: String::new(),
+                    }]);
+                    assert_eq!(custom.len(), 1);
+                    assert!(
+                        custom[0]
+                            .uri
+                            .as_deref()
+                            .unwrap_or("")
+                            .starts_with("data:image/png;base64,iVBORw0KGgo")
+                    );
+                }
+            }
         }
     }
 
