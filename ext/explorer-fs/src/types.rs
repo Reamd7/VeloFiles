@@ -269,3 +269,52 @@ pub struct ExtractConflictRule {
     /// Conflict handling policy to apply when the destination path already exists.
     pub policy: ConflictPolicy,
 }
+
+/// One duplicate-to-master replacement entry for safe NTFS hardlink deduplication.
+#[derive(Debug, Clone, JsObject)]
+pub struct HardlinkTaskItem {
+    /// Kept master file path whose physical data blocks will be shared.
+    pub master_path: String,
+    /// Duplicate file path to replace with a hardlink pointing to `master_path`.
+    pub target_path: String,
+    /// Exact logical file size verified during scanning (used for TOCTOU validation).
+    pub expected_size: f64,
+    /// Full lowercase hex BLAKE3 digest verified during scanning (used for TOCTOU validation).
+    pub expected_hash: String,
+}
+
+/// Failure record for a single file skipped during hardlink deduplication.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct HardlinkFailure {
+    /// Duplicate file path that could not be replaced.
+    pub target_path: String,
+    /// Human-readable reason explaining why replacement was refused or failed.
+    pub reason: String,
+}
+
+/// Live progress and outcome snapshot for an asynchronous NTFS hardlink deduplication job.
+#[derive(Debug, Clone, JsObject)]
+pub struct HardlinkJobProgress {
+    /// Unique numeric identifier for the hardlink job.
+    pub job_id: u32,
+    /// Current lifecycle state (`running`, `done`, `cancelled`, or `error`).
+    pub state: TransferJobState,
+    /// Total number of planned target replacements.
+    pub total_items: u32,
+    /// Number of target items processed so far (linked + skipped + failed).
+    pub processed_items: u32,
+    /// Number of files newly replaced with NTFS hardlinks.
+    pub linked_count: u32,
+    /// Number of files skipped because they were already hardlinked to the master inode.
+    pub skipped_already_linked: u32,
+    /// Total physical bytes reclaimed by newly created hardlinks.
+    pub reclaimed_bytes: f64,
+    /// Display filename of the item currently being verified or replaced.
+    pub current_name: String,
+    /// Target paths that were successfully replaced with hardlinks.
+    pub succeeded_targets: Vec<String>,
+    /// Per-file failures or safety rejections (non-fatal to remaining items).
+    pub failures: Vec<HardlinkFailure>,
+    /// Fatal job-level error message, if any.
+    pub error: Option<String>,
+}

@@ -99,6 +99,7 @@ jobs:
             "tests/fileOps.test.tsx",
             "tests/gitStatus.test.tsx",
             "tests/p1Productivity.test.tsx",
+            "tests/diskDedupeHealth.test.tsx",
             "App.test.tsx"
           )
           foreach ($suite in $e2eSuites) {

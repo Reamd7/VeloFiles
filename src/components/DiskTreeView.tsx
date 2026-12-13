@@ -30,7 +30,9 @@ import { localizedDiskCategoryLabel, t } from "../i18n";
 import {
   activeDialog,
   beginBackgroundTask,
+  bumpRefreshTickAllWindows,
   bumpTrashVersion,
+  clearTagsUnderPaths,
   copyPathsToClipboard,
   diskTreeApparentSize,
   diskTreeDepth,
@@ -40,6 +42,7 @@ import {
   diskTreeWorkerPreset,
   endBackgroundTask,
   getDiskTreeSession,
+  invalidateFolderSizesForPaths,
   launcherOpen,
   openInTerminal,
   parseRecycleFallbackError,
@@ -56,6 +59,7 @@ import {
   updateDiskTreeSession,
   type DiskTreeMetric,
   type DiskTreeSort,
+  type DiskTreeViewMode,
 } from "../store";
 import {
   Button,
@@ -71,6 +75,8 @@ import {
   type EnrichedTreemapItem,
 } from "./disk-tree/diskTreeHelpers";
 import { DiskTreeControlsBar } from "./disk-tree/DiskTreeControlsBar";
+import { DiskTreeDuplicatesPanel } from "./disk-tree/DiskTreeDuplicatesPanel";
+import { DiskTreeHealthPanel } from "./disk-tree/DiskTreeHealthPanel";
 import {
   DiskChildRow,
   DiskCrowdedFolderRow,
@@ -78,6 +84,9 @@ import {
   DiskTreeKeymap,
 } from "./disk-tree/DiskTreeRows";
 import { DiskTreeTreemapPanel } from "./disk-tree/DiskTreeTreemapPanel";
+
+const WATCH_POLL_MS = 1500;
+const SELF_MUTATION_SUPPRESS_MS = 2500;
 
 export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   const cpuCount = DiskTree.cpuCount();
@@ -95,7 +104,9 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   const progress = signal<ScanProgress | null>(null);
   const focusedPath = signal(props.rootPath);
   const nodeView = signal<DiskNodeView | null>(null);
+  const viewMode = signal<DiskTreeViewMode>("analyzer");
   const listTab = signal<"items" | "largest">("items");
+  const arenaVersion = signal(0);
   const filterQuery = signal("");
   const selectedCategory = signal<string | null>(null);
   const searchResult = signal<DiskSearchResult | null>(null);
@@ -103,8 +114,12 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
   const contextRow = signal<EnrichedTreemapItem | null>(null);
   const statusMsg = signal<string | null>(null);
   const busyTrash = signal(false);
+  const externalChangeCount = signal(0);
+  const externalBannerDismissed = signal(false);
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let watchPollTimer: ReturnType<typeof setInterval> | null = null;
+  let watchedScanId: number | null = null;
   let filterTimer: ReturnType<typeof setTimeout> | null = null;
   let filterInputRef: InputRef | undefined;
   let itemsListRef: ListRef | undefined;
@@ -116,6 +131,56 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
+  };
+
+  const stopWatchPolling = () => {
+    if (watchPollTimer !== null) {
+      clearInterval(watchPollTimer);
+      watchPollTimer = null;
+    }
+  };
+
+  const stopExternalWatch = () => {
+    stopWatchPolling();
+    if (watchedScanId !== null) {
+      DiskTree.stopWatch(watchedScanId);
+      watchedScanId = null;
+    }
+  };
+
+  const suppressSelfMutation = () => {
+    externalChangeCount.set(0);
+    if (watchedScanId !== null) {
+      DiskTree.suppressWatch(watchedScanId, SELF_MUTATION_SUPPRESS_MS);
+    }
+  };
+
+  const startExternalWatch = (scanId: number, root: string) => {
+    stopWatchPolling();
+    if (watchedScanId !== null && watchedScanId !== scanId) {
+      DiskTree.stopWatch(watchedScanId);
+      watchedScanId = null;
+    }
+    if (!root || !DiskTree.startWatch(scanId, root)) {
+      batch(() => {
+        externalChangeCount.set(0);
+        externalBannerDismissed.set(false);
+      });
+      return;
+    }
+    watchedScanId = scanId;
+    const initialCount = DiskTree.pollChanges(scanId);
+    batch(() => {
+      externalChangeCount.set(initialCount);
+      externalBannerDismissed.set(false);
+    });
+    watchPollTimer = setInterval(() => {
+      if (watchedScanId !== scanId || !scanDone) return;
+      const count = DiskTree.pollChanges(scanId);
+      if (count > 0 && count !== externalChangeCount()) {
+        externalChangeCount.set(count);
+      }
+    }, WATCH_POLL_MS);
   };
 
   const clearFilterTimer = () => {
@@ -212,6 +277,23 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     listTab.set(next);
   };
 
+  const selectViewMode = (next: DiskTreeViewMode) => {
+    if (activeTabKey) {
+      updateDiskTreeSession(activeTabKey, { viewMode: next });
+    }
+    statusMsg.set(null);
+    viewMode.set(next);
+  };
+
+  const handleArenaPathsRemoved = (_removedPaths: string[]) => {
+    suppressSelfMutation();
+    arenaVersion.update((v) => v + 1);
+    if (activeScanId !== null && scanDone) {
+      const curFocused = focusedPath();
+      inspectCurrent(activeScanId, curFocused, liveMetric, liveSort, liveDepth);
+    }
+  };
+
   const inspectCurrent = (
     id: number,
     targetPath: string,
@@ -261,6 +343,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         snap.rootPath ||
         fallbackRoot;
       inspectCurrent(expectedScanId, target, liveMetric, liveSort, liveDepth);
+      startExternalWatch(expectedScanId, snap.rootPath || fallbackRoot);
     } else if (snap.state === "cancelled" || snap.state === "error") {
       stopPolling();
     }
@@ -285,6 +368,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     liveFilterQuery = initialFilterQuery;
     liveCategory = initialCategory;
     stopPolling();
+    stopExternalWatch();
     clearFilterTimer();
     batch(() => {
       progress.set(null);
@@ -296,6 +380,8 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       hoveredIndex.set(null);
       contextRow.set(null);
       statusMsg.set(null);
+      externalChangeCount.set(0);
+      externalBannerDismissed.set(false);
     });
     try {
       const scanId = DiskTree.startScan(root, includeHidden, apparentSize, workers);
@@ -309,6 +395,9 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         listTab: initialListTab,
         filterQuery: initialFilterQuery,
         selectedCategory: initialCategory,
+        viewMode: viewMode(),
+        dedupeJobId: null,
+        dedupeScopePath: null,
       });
       const snap = pollOnce(scanId, root);
       if (snap?.state === "scanning") {
@@ -329,6 +418,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
     workers: number,
   ) => {
     stopPolling();
+    stopWatchPolling();
     clearFilterTimer();
     activeTabKey = tabId;
     scanDone = false;
@@ -347,6 +437,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         liveFilterQuery = existing.filterQuery;
         liveCategory = existing.selectedCategory;
         batch(() => {
+          viewMode.set(existing.viewMode ?? "analyzer");
           listTab.set(existing.listTab);
           filterQuery.set(existing.filterQuery);
           selectedCategory.set(existing.selectedCategory);
@@ -368,6 +459,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
             liveSort,
             liveDepth,
           );
+          startExternalWatch(existing.scanId, snap.rootPath || root);
         } else if (snap.state === "scanning") {
           pollTimer = setInterval(() => {
             pollOnce(existing.scanId, root);
@@ -377,6 +469,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       }
     }
 
+    viewMode.set("analyzer");
     listTab.set("items");
     startNewScan(tabId, root, includeHidden, apparentSize, workers, "items", "", null);
   };
@@ -422,6 +515,10 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
 
   cleanup(() => {
     stopPolling();
+    // Keep the Rust subtree watcher bound to `scanId` alive across tab switches so edits made
+    // while in another tab are surfaced immediately when returning; `releaseScan` stops it on close.
+    stopWatchPolling();
+    watchedScanId = null;
     clearFilterTimer();
     activeScanId = null;
     activeTabKey = null;
@@ -462,6 +559,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
       try {
         let deletedPermanently = false;
         let cancelled = false;
+        suppressSelfMutation();
         const trashRes = await runTrashJob([itemPath], itemName);
         cancelled = trashRes.cancelled;
         if (trashRes.error) {
@@ -475,15 +573,24 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
           if (permRes.error) throw new Error(permRes.error);
         }
         if (cancelled) {
+          invalidateFolderSizesForPaths([itemPath]);
+          bumpRefreshTickAllWindows();
           void refreshGlobalDrives();
           statusMsg.set(
             deletedPermanently ? t("actions.deleteCancelled") : t("actions.trashCancelled"),
           );
           return;
         }
+        invalidateFolderSizesForPaths([itemPath]);
+        if (deletedPermanently) {
+          clearTagsUnderPaths([itemPath]);
+        }
+        bumpRefreshTickAllWindows();
         bumpTrashVersion();
         void refreshGlobalDrives();
+        suppressSelfMutation();
         DiskTree.removePath(id, itemPath);
+        arenaVersion.update((v) => v + 1);
         const curFocused = focusedPath();
         const fallback =
           curFocused.toLowerCase() === itemPath.toLowerCase()
@@ -642,10 +749,49 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
         nodeView={nodeView()}
         canStepUp={canStepUp()}
         cpuCount={cpuCount}
+        viewMode={viewMode()}
+        onSelectViewMode={selectViewMode}
         onGoParent={goParentNode}
         onDrill={drillTo}
         onRescan={triggerRescan}
       />
+
+      <If
+        when={
+          progress()?.state === "done" &&
+          externalChangeCount() > 0 &&
+          !externalBannerDismissed()
+        }
+      >
+        <View
+          testID="disk-tree-external-changes-banner"
+          class="flex-row items-center gap-2.5 border-b border-warning/35 bg-warning/10 px-3 py-1.5"
+        >
+          <Icon name="alert-circle" size={14} tone="warning" />
+          <Text class="flex-1 truncate text-xs font-medium text-foreground">
+            {t("diskTree.externalChangesMsg", {
+              count: externalChangeCount().toLocaleString(),
+            })}
+          </Text>
+          <View class="shrink-0 flex-row items-center gap-1.5">
+            <Button
+              testID="disk-tree-external-rescan-btn"
+              label={t("diskTree.rescan")}
+              icon="refresh-cw"
+              variant="primary"
+              size="xs"
+              onPress={triggerRescan}
+            />
+            <Button
+              testID="disk-tree-external-dismiss-btn"
+              label={t("diskTree.externalChangesDismiss")}
+              variant="ghost"
+              size="xs"
+              onPress={() => externalBannerDismissed.set(true)}
+            />
+          </View>
+        </View>
+      </If>
 
       {/* Main Analyzer Body */}
       <If
@@ -710,6 +856,43 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
           </View>
         }
       >
+        <If when={viewMode() === "duplicates"}>
+          <DiskTreeDuplicatesPanel
+            scanId={nodeView()!.scanId}
+            focusedPath={focusedPath()}
+            workers={liveWorkers}
+            initialJobId={(activeTabKey ? getDiskTreeSession(activeTabKey)?.dedupeJobId : null) ?? null}
+            initialScopePath={
+              (activeTabKey ? getDiskTreeSession(activeTabKey)?.dedupeScopePath : null) ?? null
+            }
+            initialMinSizeBytes={
+              (activeTabKey ? getDiskTreeSession(activeTabKey)?.dedupeMinSizeBytes : 0) ?? 0
+            }
+            statusMsg={statusMsg()}
+            onSessionPatch={(patch) => {
+              if (activeTabKey) updateDiskTreeSession(activeTabKey, patch);
+            }}
+            onPathsRemovedFromArena={handleArenaPathsRemoved}
+            onSelfMutation={suppressSelfMutation}
+            onStatusMsg={(msg) => statusMsg.set(msg)}
+          />
+        </If>
+        <If when={viewMode() === "health"}>
+          <DiskTreeHealthPanel
+            scanId={nodeView()!.scanId}
+            focusedPath={focusedPath()}
+            arenaVersion={arenaVersion()}
+            statusMsg={statusMsg()}
+            onDrillInAnalyzer={(path) => {
+              selectViewMode("analyzer");
+              drillTo(path);
+            }}
+            onPathsRemovedFromArena={handleArenaPathsRemoved}
+            onSelfMutation={suppressSelfMutation}
+            onStatusMsg={(msg) => statusMsg.set(msg)}
+          />
+        </If>
+        <If when={viewMode() === "analyzer"}>
         <ResizablePanelGroup
           axis="horizontal"
           class="flex-1 min-h-0"
@@ -1052,6 +1235,7 @@ export function DiskTreeView(props: { tabId: string; rootPath: string }) {
             />
           </ResizablePanel>
         </ResizablePanelGroup>
+        </If>
       </If>
     </View>
   );

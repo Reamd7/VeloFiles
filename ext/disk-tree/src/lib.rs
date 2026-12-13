@@ -4,15 +4,20 @@
 //! file-type breakdowns bottom-up, formats stratified Treemap nodes for
 //! `nsh/base/plot`, and supports incremental deletion updates.
 
+mod dedupe;
+mod health;
 mod scanner;
 mod tree;
 mod types;
+mod watch;
 
 use nsh_core::prelude::*;
 
 pub use types::{
-    CategoryBreakdown, CrowdedFolderItem, DiskBreadcrumb, DiskChildItem, DiskNodeView,
-    DiskSearchResult, LargestFileItem, ScanProgress, TreemapItem,
+    CategoryBreakdown, CrowdedFolderItem, DedupeFileItem, DedupeProgress, DedupeResult,
+    DiskBreadcrumb, DiskChildItem, DiskNodeView, DiskSearchResult, DuplicateGroup,
+    HealthCategorySummary, HealthFindingItem, HealthReport, LargestFileItem, LinkedPathPair,
+    ScanProgress, TreemapItem,
 };
 
 /// Exports the `disk-tree` native module to TSX.
@@ -103,6 +108,80 @@ impl DiskTree {
     /// Removes `target_path` from the in-memory tree after deletion and updates ancestor totals.
     pub fn remove_path(scan_id: u32, target_path: String) -> bool {
         scanner::remove_path(scan_id, target_path)
+    }
+
+    /// Starts an asynchronous 4-stage funnel duplicate-file scan over `node_path` within `scan_id`.
+    pub fn start_dedupe_scan(
+        scan_id: u32,
+        node_path: String,
+        min_size_bytes: f64,
+        workers: u32,
+        cloud_roots: Vec<String>,
+    ) -> Result<u32, String> {
+        dedupe::start_dedupe_scan(scan_id, node_path, min_size_bytes, workers, cloud_roots)
+    }
+
+    /// Polls live stage progress and totals for an active or completed deduplication job.
+    pub fn poll_dedupe_status(job_id: u32) -> DedupeProgress {
+        dedupe::poll_dedupe_status(job_id)
+    }
+
+    /// Returns a paginated slice of duplicate groups from a completed deduplication job.
+    pub fn get_dedupe_result(
+        job_id: u32,
+        offset: u32,
+        limit: u32,
+    ) -> Result<DedupeResult, String> {
+        dedupe::get_dedupe_result(job_id, offset, limit)
+    }
+
+    /// Updates cached duplicate groups in-place after files are deleted or hardlink-merged.
+    pub fn apply_dedupe_mutations(
+        job_id: u32,
+        deleted_paths: Vec<String>,
+        linked_pairs: Vec<LinkedPathPair>,
+    ) -> Option<DedupeProgress> {
+        dedupe::apply_dedupe_mutations(job_id, deleted_paths, linked_pairs)
+    }
+
+    /// Requests cancellation of an active deduplication scan job.
+    pub fn cancel_dedupe_scan(job_id: u32) {
+        dedupe::cancel_dedupe_scan(job_id)
+    }
+
+    /// Cancels and frees all memory held by a deduplication scan job.
+    pub fn release_dedupe_scan(job_id: u32) {
+        dedupe::release_dedupe_scan(job_id)
+    }
+
+    /// Runs instantaneous in-memory Smart Space Health analysis over `node_path` within `scan_id`.
+    pub fn analyze_health(
+        scan_id: u32,
+        node_path: String,
+        min_age_days: u32,
+        min_size_bytes: f64,
+    ) -> Result<HealthReport, String> {
+        scanner::analyze_health(scan_id, node_path, min_age_days, min_size_bytes)
+    }
+
+    /// Starts a lightweight recursive directory watcher on `root_path` for `scan_id`.
+    pub fn start_watch(scan_id: u32, root_path: String) -> bool {
+        watch::start_watch(scan_id, root_path)
+    }
+
+    /// Returns the count of external file changes observed under `scan_id` since scan completion.
+    pub fn poll_changes(scan_id: u32) -> u32 {
+        watch::poll_changes(scan_id)
+    }
+
+    /// Resets external change count to 0 and ignores incoming events for `duration_ms` during self-mutations.
+    pub fn suppress_watch(scan_id: u32, duration_ms: u32) {
+        watch::suppress_watch(scan_id, duration_ms)
+    }
+
+    /// Stops and releases the recursive directory watcher for `scan_id`.
+    pub fn stop_watch(scan_id: u32) {
+        watch::stop_watch(scan_id)
     }
 }
 
@@ -594,5 +673,291 @@ mod tests {
         assert!(DiskTree::inspect_node(id, root_str, 50, 2, 120, "size".into(), "metric".into()).is_err());
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn funnel_dedupe_detects_exact_duplicates_ignores_partial_collisions_and_tracks_hardlinks() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("velofiles_dedupe_test_{nanos}"));
+        let dir_a = root.join("a");
+        let dir_b = root.join("b");
+        let git_dir = root.join(".git");
+        let cloud_dir = root.join("OneDriveSync");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+        fs::create_dir_all(&git_dir).unwrap();
+        fs::create_dir_all(&cloud_dir).unwrap();
+
+        // Group 1: 32 KB true duplicates (3 paths: a/dup1.bin, b/dup2.bin, and already-hardlinked b/dup2_hl.bin)
+        let mut payload_1 = vec![0x42u8; 32 * 1024];
+        payload_1[16 * 1024] = 0x77;
+        let dup1 = dir_a.join("dup1.bin");
+        let dup2 = dir_b.join("dup2.bin");
+        let dup2_hl = dir_b.join("dup2_hl.bin");
+        fs::write(&dup1, &payload_1).unwrap();
+        fs::write(&dup2, &payload_1).unwrap();
+        fs::hard_link(&dup2, &dup2_hl).unwrap();
+
+        // False collision: exact same size (32 KB), identical head & tail 4 KB, different middle byte
+        let mut false_mid = payload_1.clone();
+        false_mid[16 * 1024] = 0x99;
+        fs::write(dir_a.join("diff_mid.bin"), &false_mid).unwrap();
+
+        // False collision: exact same size (32 KB), identical head/mid/tail 4 KB, different byte at offset 6000
+        let mut false_inner = payload_1.clone();
+        false_inner[6000] = 0xEE;
+        fs::write(dir_b.join("diff_inner.bin"), &false_inner).unwrap();
+
+        // Already-hardlinked pair ONLY (0 wasted bytes -> must NOT appear as a duplicate group)
+        let solo_orig = dir_a.join("already_linked_a.bin");
+        let solo_hl = dir_b.join("already_linked_b.bin");
+        fs::write(&solo_orig, vec![0x11u8; 24 * 1024]).unwrap();
+        fs::hard_link(&solo_orig, &solo_hl).unwrap();
+
+        // Group 2: 20 KB duplicate inside .git and cloud_dir to verify hardlink eligibility flags
+        let payload_2 = vec![0x55u8; 20 * 1024];
+        let git_copy = git_dir.join("blob.dat");
+        let cloud_copy = cloud_dir.join("blob.dat");
+        fs::write(&git_copy, &payload_2).unwrap();
+        fs::write(&cloud_copy, &payload_2).unwrap();
+
+        let root_str = root.to_string_lossy().into_owned();
+        let cloud_str = cloud_dir.to_string_lossy().into_owned();
+        let scan_id = DiskTree::start_scan(root_str.clone(), true, false, 2).unwrap();
+        for _ in 0..100 {
+            if DiskTree::poll_status(scan_id).state == "done" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+
+        let job_id = DiskTree::start_dedupe_scan(
+            scan_id,
+            root_str.clone(),
+            1024.0,
+            2,
+            vec![cloud_str],
+        )
+        .unwrap();
+
+        let mut done = false;
+        for _ in 0..150 {
+            let p = DiskTree::poll_dedupe_status(job_id);
+            if p.stage == "done" {
+                done = true;
+                break;
+            }
+            assert_ne!(p.stage, "error", "unexpected dedupe error: {:?}", p.error);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(done, "expected dedupe job to finish");
+
+        let res = DiskTree::get_dedupe_result(job_id, 0, 50).unwrap();
+        assert_eq!(res.total_groups, 2, "expected exactly 2 true duplicate groups");
+        assert_eq!(res.total_reclaimable_bytes, (32 * 1024 + 20 * 1024) as f64);
+
+        // Largest reclaimable group first: 32 KB (2 physical copies across 3 paths)
+        let g0 = &res.groups[0];
+        assert_eq!(g0.file_size, (32 * 1024) as f64);
+        assert_eq!(g0.physical_copies, 2);
+        assert_eq!(g0.total_paths, 3);
+        assert_eq!(g0.reclaimable_bytes, (32 * 1024) as f64);
+        assert!(g0.files.iter().all(|f| f.hardlink_eligible));
+
+        // Second group: .git & OneDriveSync must both be flagged ineligible with exact reason codes
+        let g1 = &res.groups[1];
+        assert_eq!(g1.file_size, (20 * 1024) as f64);
+        let git_item = g1.files.iter().find(|f| f.path.contains(".git")).unwrap();
+        assert!(!git_item.hardlink_eligible);
+        assert_eq!(git_item.hardlink_ineligible_reason, "vcs_internal");
+        let cloud_item = g1
+            .files
+            .iter()
+            .find(|f| f.path.contains("OneDriveSync"))
+            .unwrap();
+        assert!(!cloud_item.hardlink_eligible);
+        assert_eq!(cloud_item.hardlink_ineligible_reason, "cloud_sync");
+
+        // In-place mutation update after hardlinking dup2 -> dup1 drops g0 reclaimable to 0
+        let updated = DiskTree::apply_dedupe_mutations(
+            job_id,
+            vec![],
+            vec![LinkedPathPair {
+                master_path: dup1.to_string_lossy().into_owned(),
+                target_path: dup2.to_string_lossy().into_owned(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(updated.group_count, 2); // dup2_hl was still on old inode unless also updated
+        let updated2 = DiskTree::apply_dedupe_mutations(
+            job_id,
+            vec![],
+            vec![LinkedPathPair {
+                master_path: dup1.to_string_lossy().into_owned(),
+                target_path: dup2_hl.to_string_lossy().into_owned(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(updated2.group_count, 1);
+        assert_eq!(updated2.total_reclaimable_bytes, (20 * 1024) as f64);
+
+        DiskTree::release_scan(scan_id);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn smart_health_detects_dev_caches_old_installers_and_extracted_archives_without_false_positives() {
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let old_ts = now_secs.saturating_sub(60 * 86_400);
+        let fresh_ts = now_secs.saturating_sub(2 * 86_400);
+
+        let mut arena = DiskArena::new("Z:\\workspace");
+
+        // 1) Valid Rust target + nested node_modules inside JS project (must not double-count nested)
+        let rust_proj = arena.add_node(0, "my_rust_app", true, 0, "folder", fresh_ts);
+        arena.add_node(rust_proj, "Cargo.toml", false, 512, "code", fresh_ts);
+        let rust_target = arena.add_node(rust_proj, "target", true, 0, "folder", old_ts);
+        arena.add_node(rust_target, "app.exe", false, 20_000_000, "app", old_ts);
+
+        let js_proj = arena.add_node(0, "web_app", true, 0, "folder", fresh_ts);
+        arena.add_node(js_proj, "package.json", false, 400, "code", fresh_ts);
+        let js_build = arena.add_node(js_proj, "build", true, 0, "folder", old_ts);
+        arena.add_node(js_build, "installer.nsh", false, 8_000_000, "code", old_ts);
+        let nm = arena.add_node(js_proj, "node_modules", true, 0, "folder", old_ts);
+        let nested_nm = arena.add_node(nm, "node_modules", true, 0, "folder", old_ts);
+        arena.add_node(nested_nm, "pkg.js", false, 15_000_000, "code", old_ts);
+
+        // False positive guard: random `build` folder WITHOUT any project marker must NOT be flagged
+        let photos = arena.add_node(0, "photos", true, 0, "folder", old_ts);
+        let photo_build = arena.add_node(photos, "build", true, 0, "folder", old_ts);
+        arena.add_node(photo_build, "house.jpg", false, 30_000_000, "media", old_ts);
+
+        // 2) Old installer in Downloads + ignored Program Files exe
+        let dl = arena.add_node(0, "Downloads", true, 0, "folder", fresh_ts);
+        arena.add_node(dl, "ToolSetup-x64.msi", false, 12_000_000, "app", old_ts);
+        arena.add_node(dl, "FreshSetup.msi", false, 12_000_000, "app", fresh_ts);
+
+        let pf = arena.add_node(0, "Program Files", true, 0, "folder", old_ts);
+        arena.add_node(pf, "RealAppSetup.exe", false, 25_000_000, "app", old_ts);
+
+        // 3) Extracted archive with non-empty matching folder vs archive with empty matching folder
+        arena.add_node(dl, "release-v2.tar.gz", false, 10_000_000, "archive", old_ts);
+        let extracted = arena.add_node(dl, "release-v2", true, 0, "folder", old_ts);
+        arena.add_node(extracted, "bin.dat", false, 14_000_000, "other", old_ts);
+
+        arena.add_node(dl, "empty-extract.zip", false, 10_000_000, "archive", old_ts);
+        let _empty_dir = arena.add_node(dl, "empty-extract", true, 0, "folder", old_ts);
+
+        // 4) Large crash dump
+        arena.add_node(dl, "crash.dmp", false, 25_000_000, "other", fresh_ts);
+
+        arena.finalize();
+
+        let report = health::analyze_health(&arena, 1, "Z:\\workspace", 30, 5 * 1024 * 1024).unwrap();
+        let names: Vec<&str> = report.items.iter().map(|i| i.name.as_str()).collect();
+
+        assert!(names.contains(&"target"), "expected Rust target to be flagged");
+        assert!(
+            report.items.iter().filter(|i| i.name == "node_modules").count() == 1,
+            "nested node_modules must not be double-counted"
+        );
+        assert!(
+            !report
+                .items
+                .iter()
+                .any(|i| i.path.eq_ignore_ascii_case("Z:\\workspace\\photos\\build")),
+            "non-project photos/build must not be flagged"
+        );
+        let web_build = report
+            .items
+            .iter()
+            .find(|i| i.path.eq_ignore_ascii_case("Z:\\workspace\\web_app\\build"))
+            .expect("project build folder should be listed for review");
+        assert_eq!(
+            web_build.risk, "review",
+            "project build/ folder must require review rather than auto-safe"
+        );
+
+        // Explicit larger min_size_bytes must also apply to dev_cache instead of clamping to 1 MB
+        let large_only =
+            health::analyze_health(&arena, 1, "Z:\\workspace", 30, 25 * 1024 * 1024).unwrap();
+        assert!(
+            !large_only.items.iter().any(|i| i.name == "target"),
+            "20 MB target/ must be filtered out when caller sets 25 MB min_size_bytes"
+        );
+        assert!(names.contains(&"ToolSetup-x64.msi"));
+        assert!(!names.contains(&"FreshSetup.msi"));
+        assert!(!names.contains(&"RealAppSetup.exe"));
+        assert!(names.contains(&"release-v2.tar.gz"));
+        assert!(!names.contains(&"empty-extract.zip"));
+        assert!(names.contains(&"crash.dmp"));
+
+        let arch_item = report
+            .items
+            .iter()
+            .find(|i| i.name == "release-v2.tar.gz")
+            .unwrap();
+        assert_eq!(
+            arch_item.related_path.as_deref(),
+            Some("Z:\\workspace\\Downloads\\release-v2")
+        );
+        assert_eq!(arch_item.related_size, 14_000_000.0);
+
+        // Removing target updates health report immediately
+        assert!(arena.remove_path("Z:\\workspace\\my_rust_app\\target"));
+        let report_after =
+            health::analyze_health(&arena, 1, "Z:\\workspace", 30, 5 * 1024 * 1024).unwrap();
+        assert!(!report_after.items.iter().any(|i| i.name == "target"));
+    }
+
+    #[test]
+    fn subtree_watcher_detects_external_changes_and_honors_self_suppression() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("velofiles_disktree_watch_{nanos}"));
+        let sub = root.join("nested");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        let scan_id = 99_421u32;
+        assert!(DiskTree::start_watch(
+            scan_id,
+            root.to_string_lossy().into_owned()
+        ));
+        assert_eq!(DiskTree::poll_changes(scan_id), 0);
+
+        // Suppress window ignores self-initiated writes.
+        DiskTree::suppress_watch(scan_id, 500);
+        std::fs::write(sub.join("self_write.txt"), b"ignored").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert_eq!(DiskTree::poll_changes(scan_id), 0);
+
+        // Wait for suppression window to expire, then perform an external write in a nested subfolder.
+        std::thread::sleep(std::time::Duration::from_millis(520));
+        std::fs::write(sub.join("external_write.txt"), b"external change").unwrap();
+
+        let mut observed = 0u32;
+        for _ in 0..40 {
+            observed = DiskTree::poll_changes(scan_id);
+            if observed > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            observed > 0,
+            "expected recursive watcher to observe external nested file write"
+        );
+
+        DiskTree::stop_watch(scan_id);
+        assert_eq!(DiskTree::poll_changes(scan_id), 0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

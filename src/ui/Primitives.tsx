@@ -218,17 +218,31 @@ export function ProgressBar(props: {
 
 export function Badge(props: {
   label: string;
-  tone?: "default" | "success" | "muted";
+  tone?: "default" | "primary" | "success" | "warning" | "destructive" | "muted";
   class?: string;
 }) {
   const boxTone = () =>
     props.tone === "success"
       ? "bg-success/15"
-      : props.tone === "muted"
-        ? "bg-muted"
-        : "bg-secondary";
+      : props.tone === "primary"
+        ? "bg-primary/15"
+        : props.tone === "warning"
+          ? "bg-warning/15"
+          : props.tone === "destructive"
+            ? "bg-destructive/15"
+            : props.tone === "muted"
+              ? "bg-muted"
+              : "bg-secondary";
   const textTone = () =>
-    props.tone === "success" ? "text-success font-medium" : "text-muted-foreground";
+    props.tone === "success"
+      ? "text-success font-medium"
+      : props.tone === "primary"
+        ? "text-primary font-medium"
+        : props.tone === "warning"
+          ? "text-warning font-medium"
+          : props.tone === "destructive"
+            ? "text-destructive font-medium"
+            : "text-muted-foreground";
   return (
     <View class={`rounded-sm px-1.5 py-0.5 ${boxTone()} ${props.class ?? ""}`}>
       <Text class={`text-xs ${textTone()}`}>{props.label}</Text>

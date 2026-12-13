@@ -90,6 +90,8 @@ export {
   parseArchiveViewPath,
 };
 
+export type DiskTreeViewMode = "analyzer" | "duplicates" | "health";
+
 export interface DiskTreeTabSession {
   scanId: number;
   rootPath: string;
@@ -99,6 +101,10 @@ export interface DiskTreeTabSession {
   listTab: "items" | "largest";
   filterQuery: string;
   selectedCategory: string | null;
+  viewMode?: DiskTreeViewMode;
+  dedupeJobId?: number | null;
+  dedupeScopePath?: string | null;
+  dedupeMinSizeBytes?: number;
 }
 
 export type PaneSearchScope = "folder" | "global";
@@ -372,6 +378,7 @@ const _wslDistros = signal<WslDistroItem[]>([]);
 const _wslVersion = signal(0);
 const _trashVersion = signal(0);
 let _drivesRefreshInFlight: Promise<DriveInfo[]> | null = null;
+let _drivesRefreshQueued = false;
 let _lastDrivesRefreshAt = 0;
 let _cloudWslRefreshInFlight: Promise<void> | null = null;
 let _lastCloudWslRefreshAt = 0;
@@ -451,7 +458,12 @@ export function refreshGlobalCloudAndWsl(minIntervalMs = 0): Promise<void> {
 
 export function refreshGlobalDrives(minIntervalMs = 0): Promise<DriveInfo[]> {
   void refreshGlobalCloudAndWsl(minIntervalMs);
-  if (_drivesRefreshInFlight) return _drivesRefreshInFlight;
+  if (_drivesRefreshInFlight) {
+    if (minIntervalMs === 0) {
+      _drivesRefreshQueued = true;
+    }
+    return _drivesRefreshInFlight;
+  }
   if (minIntervalMs > 0 && _drivesCache && Date.now() - _lastDrivesRefreshAt < minIntervalMs) {
     return Promise.resolve(_drivesCache);
   }
@@ -468,6 +480,10 @@ export function refreshGlobalDrives(minIntervalMs = 0): Promise<DriveInfo[]> {
     .finally(() => {
       if (_drivesRefreshInFlight === p) {
         _drivesRefreshInFlight = null;
+        if (_drivesRefreshQueued) {
+          _drivesRefreshQueued = false;
+          void refreshGlobalDrives(0);
+        }
       }
     });
   _drivesRefreshInFlight = p;

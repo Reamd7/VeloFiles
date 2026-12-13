@@ -79,7 +79,17 @@ export const setDiskTreeSession = (tabId: string, session: DiskTreeTabSession) =
 export const updateDiskTreeSession = (
   tabId: string,
   patch: Partial<
-    Pick<DiskTreeTabSession, "focusedPath" | "listTab" | "filterQuery" | "selectedCategory">
+    Pick<
+      DiskTreeTabSession,
+      | "focusedPath"
+      | "listTab"
+      | "filterQuery"
+      | "selectedCategory"
+      | "viewMode"
+      | "dedupeJobId"
+      | "dedupeScopePath"
+      | "dedupeMinSizeBytes"
+    >
   >,
 ) => currentTabsStore().updateDiskTreeSession(tabId, patch);
 export const releaseDiskTreeSession = (tabId: string) =>

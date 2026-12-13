@@ -56,11 +56,28 @@ export function createDiskTreeSessionRegistry() {
   function updateDiskTreeSession(
     tabId: string,
     patch: Partial<
-      Pick<DiskTreeTabSession, "focusedPath" | "listTab" | "filterQuery" | "selectedCategory">
+      Pick<
+        DiskTreeTabSession,
+        | "focusedPath"
+        | "listTab"
+        | "filterQuery"
+        | "selectedCategory"
+        | "viewMode"
+        | "dedupeJobId"
+        | "dedupeScopePath"
+        | "dedupeMinSizeBytes"
+      >
     >,
   ): void {
     const cur = sessions.get(tabId);
     if (!cur) return;
+    if (
+      patch.dedupeJobId !== undefined &&
+      cur.dedupeJobId != null &&
+      cur.dedupeJobId !== patch.dedupeJobId
+    ) {
+      DiskTree.releaseDedupeScan(cur.dedupeJobId);
+    }
     sessions.set(tabId, { ...cur, ...patch });
   }
 

@@ -182,3 +182,163 @@ pub struct DiskSearchResult {
     /// Cumulative bytes across all matching files under the focused subtree.
     pub total_bytes: f64,
 }
+
+/// One file path inside a duplicate file group.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct DedupeFileItem {
+    /// Full filesystem path.
+    pub path: String,
+    /// Display file name.
+    pub name: String,
+    /// Direct parent directory path.
+    pub parent_path: String,
+    /// Last modification timestamp in Unix epoch seconds (`0` if unavailable).
+    pub modified_secs: f64,
+    /// File category (`"media"`, `"code"`, `"archive"`, `"document"`, `"app"`, `"other"`).
+    pub category: String,
+    /// Stable physical file identity key (`"{vol_serial:08x}:{file_index:016x}"`) used to detect existing hardlinks.
+    pub inode_key: String,
+    /// Number of NTFS/POSIX hardlinks currently pointing to this physical file.
+    pub link_count: u32,
+    /// Volume serial number (or POSIX device ID truncated to `u32`) for same-volume checks.
+    pub volume_serial: u32,
+    /// Whether this file passes hardlink safety checks (same volume, NTFS/hardlink support, non-protected path).
+    pub hardlink_eligible: bool,
+    /// Empty when eligible; otherwise a machine-readable reason code (`"already_linked"`, `"cross_volume"`,
+    /// `"non_ntfs"`, `"cloud_sync"`, `"protected_path"`, `"vcs_internal"`, `"encrypted_or_system"`, `"link_limit"`).
+    pub hardlink_ineligible_reason: String,
+}
+
+/// One group of byte-identical files sharing the same exact logical size and full BLAKE3 digest.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct DuplicateGroup {
+    /// Stable group identifier (`"{size}:{hash_prefix}"`).
+    pub group_id: String,
+    /// Full 64-char lowercase hex BLAKE3 digest used for TOCTOU verification before hardlinking.
+    pub content_hash: String,
+    /// Exact logical byte length of each file in this group.
+    pub file_size: f64,
+    /// Number of distinct physical file instances (`inode_key`s) currently occupying disk space.
+    pub physical_copies: u32,
+    /// Total number of file paths in this group (including already-hardlinked paths).
+    pub total_paths: u32,
+    /// Reclaimable bytes (`file_size * (physical_copies - 1)`).
+    pub reclaimable_bytes: f64,
+    /// Representative file category.
+    pub category: String,
+    /// Member file paths sorted deterministically (oldest / shortest path first).
+    pub files: Vec<DedupeFileItem>,
+}
+
+/// Live or final progress snapshot for an asynchronous duplicate-file funnel job.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct DedupeProgress {
+    /// Handle identifying this deduplication scan job.
+    pub job_id: u32,
+    /// Current funnel stage: `"bucketing"`, `"metadata"`, `"partial_hash"`, `"full_hash"`,
+    /// `"done"`, `"cancelled"`, or `"error"`.
+    pub stage: String,
+    /// Candidate files entering metadata/hash filtering after Stage 0 size bucketing.
+    pub candidate_files: f64,
+    /// Number of physical files hashed so far in the current hashing stage.
+    pub hashed_files: f64,
+    /// Total physical files queued for the current hashing stage.
+    pub total_to_hash: f64,
+    /// Bytes hashed so far in Stage 3 full-file hashing.
+    pub hashed_bytes: f64,
+    /// Total bytes queued for Stage 3 full-file hashing.
+    pub total_bytes_to_hash: f64,
+    /// Number of duplicate groups with reclaimable bytes (`physical_copies >= 2`).
+    pub group_count: u32,
+    /// Sum of reclaimable bytes across all duplicate groups.
+    pub total_reclaimable_bytes: f64,
+    /// Elapsed wall-clock time in milliseconds.
+    pub elapsed_ms: f64,
+    /// Error message when `stage == "error"`.
+    pub error: Option<String>,
+}
+
+/// Paginated duplicate groups returned once a deduplication scan job finishes.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct DedupeResult {
+    /// Handle identifying the deduplication job.
+    pub job_id: u32,
+    /// Total number of groups retained in this job (including recently hardlinked groups).
+    pub total_groups: u32,
+    /// Total reclaimable bytes across groups with `physical_copies >= 2`.
+    pub total_reclaimable_bytes: f64,
+    /// Slice of duplicate groups for the requested `(offset, limit)` window.
+    pub groups: Vec<DuplicateGroup>,
+}
+
+/// One completed hardlink replacement `(master_path -> target_path)` used to update in-memory dedupe state.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct LinkedPathPair {
+    /// Kept master file path.
+    pub master_path: String,
+    /// Duplicate file path that was replaced with a hardlink to `master_path`.
+    pub target_path: String,
+}
+
+/// Category-level summary inside a Smart Space Health report.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct HealthCategorySummary {
+    /// Category key: `"dev_cache"`, `"old_installer"`, `"extracted_archive"`, or `"temp_logs"`.
+    pub category: String,
+    /// Number of findings in this category.
+    pub item_count: u32,
+    /// Total bytes across all findings in this category.
+    pub total_bytes: f64,
+    /// Bytes across `"safe"`-risk findings in this category.
+    pub safe_bytes: f64,
+}
+
+/// One cleanup recommendation detected purely from the scanned `DiskArena`.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct HealthFindingItem {
+    /// Full filesystem path of the recommended file or directory.
+    pub path: String,
+    /// File or directory name.
+    pub name: String,
+    /// Direct parent directory path.
+    pub parent_path: String,
+    /// Whether this finding is a directory.
+    pub is_dir: bool,
+    /// Health category key (`"dev_cache"`, `"old_installer"`, `"extracted_archive"`, `"temp_logs"`).
+    pub category: String,
+    /// Specific rule identifier (e.g. `"rust_target"`, `"node_modules"`, `"extracted_archive"`, `"old_msi"`).
+    pub rule_id: String,
+    /// Risk tier: `"safe"` (regenerable/disposable) or `"review"` (user should verify first).
+    pub risk: String,
+    /// Total bytes occupied by this finding.
+    pub size: f64,
+    /// Number of files contained (`1` for files, recursive total for directories).
+    pub file_count: f64,
+    /// Last modification timestamp in Unix epoch seconds (`0` if unavailable).
+    pub modified_secs: f64,
+    /// Days elapsed since last modification (`0` when unknown or modified today).
+    pub idle_days: u32,
+    /// Optional sibling path explaining why this item was flagged (e.g. extracted sibling folder).
+    pub related_path: Option<String>,
+    /// Byte size of `related_path` when present (`0` otherwise).
+    pub related_size: f64,
+}
+
+/// Full Smart Space Health analysis result computed instantaneously from `DiskArena`.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct HealthReport {
+    /// Scan handle ID.
+    pub scan_id: u32,
+    /// Focused directory path analyzed.
+    pub node_path: String,
+    /// Total bytes across all findings.
+    pub total_reclaimable_bytes: f64,
+    /// Total bytes across `"safe"`-risk findings.
+    pub safe_reclaimable_bytes: f64,
+    /// Per-category breakdown.
+    pub categories: Vec<HealthCategorySummary>,
+    /// Ranked findings sorted largest-first.
+    pub items: Vec<HealthFindingItem>,
+    /// Analysis wall-clock duration in milliseconds.
+    pub elapsed_ms: f64,
+}

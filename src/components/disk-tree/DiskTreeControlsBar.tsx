@@ -20,8 +20,19 @@ import {
   setDiskTreeShowHidden,
   setDiskTreeSort,
   setDiskTreeWorkerPreset,
+  type DiskTreeViewMode,
 } from "../../store";
-import { Button, Icon, IconButton, Menu, MenuItem, MenuSeparator, MOTION_CLASSES, Text } from "../../ui";
+import {
+  Button,
+  Icon,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  MOTION_CLASSES,
+  Separator,
+  Text,
+} from "../../ui";
 import {
   METRIC_OPTIONS,
   SORT_OPTIONS,
@@ -37,6 +48,8 @@ export function DiskTreeControlsBar(props: {
   nodeView: DiskNodeView | null;
   canStepUp: boolean;
   cpuCount: number;
+  viewMode: DiskTreeViewMode;
+  onSelectViewMode: (mode: DiskTreeViewMode) => void;
   onGoParent: () => void;
   onDrill: (path: string) => void;
   onRescan: () => void;
@@ -139,121 +152,210 @@ export function DiskTreeControlsBar(props: {
         </View>
       </View>
 
-      {/* Secondary DiskTree Controls (Size / Files / Age, Hidden, Apparent size, Depth, Workers) */}
+      {/* Secondary DiskTree Controls (View Mode + Analyzer Metric/Sort/Hidden/Apparent/Depth/Workers) */}
       <View class="h-9 shrink-0 flex-row items-center justify-between gap-2 border-b border-border bg-background/60 px-3">
         <View class="flex-row items-center gap-2">
-          <View class="flex-row items-center gap-0.5 rounded-(--radius) bg-muted/60 p-0.5">
-            <Each of={METRIC_OPTIONS} key={(m) => m.id}>
-              {(opt) => (
-                <BaseButton
-                  selected={diskTreeMetric() === opt().id}
-                  accessibilityLabel={t("diskTree.modeA11y", { label: opt().label() })}
-                  onPress={() => setDiskTreeMetric(opt().id)}
-                  class={`h-6 items-center justify-center rounded-sm px-2.5 focus-visible:outline-none ${
-                    diskTreeMetric() === opt().id
-                      ? "bg-card shadow-2xs"
-                      : "hover:bg-muted"
-                  } ${MOTION_CLASSES.hoverWash}`}
-                >
-                  <Text
-                    class={`text-xs ${
-                      diskTreeMetric() === opt().id
-                        ? "font-semibold text-foreground"
-                        : "font-medium text-muted-foreground"
-                    }`}
-                  >
-                    {opt().label()}
-                  </Text>
-                </BaseButton>
-              )}
-            </Each>
+          {/* Top-level DiskTree Workspace Mode Switcher */}
+          <View class="flex-row items-center gap-0.5 rounded-(--radius) bg-muted/70 p-0.5">
+            <BaseButton
+              testID="disk-tree-mode-analyzer"
+              selected={props.viewMode === "analyzer"}
+              accessibilityLabel={t("diskTree.viewAnalyzerA11y")}
+              onPress={() => props.onSelectViewMode("analyzer")}
+              class={`h-6 flex-row items-center gap-1 rounded-sm px-2 focus-visible:outline-none ${
+                props.viewMode === "analyzer"
+                  ? "bg-card shadow-2xs"
+                  : "hover:bg-muted"
+              } ${MOTION_CLASSES.hoverWash}`}
+            >
+              <Icon
+                name="chart-pie"
+                size={12}
+                tone={props.viewMode === "analyzer" ? "primary" : "muted"}
+              />
+              <Text
+                class={`text-xs ${
+                  props.viewMode === "analyzer"
+                    ? "font-semibold text-foreground"
+                    : "font-medium text-muted-foreground"
+                }`}
+              >
+                {t("diskTree.viewAnalyzer")}
+              </Text>
+            </BaseButton>
+            <BaseButton
+              testID="disk-tree-mode-duplicates"
+              selected={props.viewMode === "duplicates"}
+              accessibilityLabel={t("diskTree.viewDuplicatesA11y")}
+              onPress={() => props.onSelectViewMode("duplicates")}
+              class={`h-6 flex-row items-center gap-1 rounded-sm px-2 focus-visible:outline-none ${
+                props.viewMode === "duplicates"
+                  ? "bg-card shadow-2xs"
+                  : "hover:bg-muted"
+              } ${MOTION_CLASSES.hoverWash}`}
+            >
+              <Icon
+                name="copy"
+                size={12}
+                tone={props.viewMode === "duplicates" ? "primary" : "muted"}
+              />
+              <Text
+                class={`text-xs ${
+                  props.viewMode === "duplicates"
+                    ? "font-semibold text-foreground"
+                    : "font-medium text-muted-foreground"
+                }`}
+              >
+                {t("diskTree.viewDuplicates")}
+              </Text>
+            </BaseButton>
+            <BaseButton
+              testID="disk-tree-mode-health"
+              selected={props.viewMode === "health"}
+              accessibilityLabel={t("diskTree.viewHealthA11y")}
+              onPress={() => props.onSelectViewMode("health")}
+              class={`h-6 flex-row items-center gap-1 rounded-sm px-2 focus-visible:outline-none ${
+                props.viewMode === "health"
+                  ? "bg-card shadow-2xs"
+                  : "hover:bg-muted"
+              } ${MOTION_CLASSES.hoverWash}`}
+            >
+              <Icon
+                name="shield"
+                size={12}
+                tone={props.viewMode === "health" ? "primary" : "muted"}
+              />
+              <Text
+                class={`text-xs ${
+                  props.viewMode === "health"
+                    ? "font-semibold text-foreground"
+                    : "font-medium text-muted-foreground"
+                }`}
+              >
+                {t("diskTree.viewHealth")}
+              </Text>
+            </BaseButton>
           </View>
 
-          <Menu
-            align="start"
-            trigger={
-              <BaseButton
-                accessibilityLabel={t("diskTree.sortOrderA11y")}
-                class={`h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+          <If when={props.viewMode === "analyzer"}>
+            <>
+              <Separator vertical class="mx-0.5" />
+              <View class="flex-row items-center gap-0.5 rounded-(--radius) bg-muted/60 p-0.5">
+                <Each of={METRIC_OPTIONS} key={(m) => m.id}>
+                  {(opt) => (
+                    <BaseButton
+                      selected={diskTreeMetric() === opt().id}
+                      accessibilityLabel={t("diskTree.modeA11y", { label: opt().label() })}
+                      onPress={() => setDiskTreeMetric(opt().id)}
+                      class={`h-6 items-center justify-center rounded-sm px-2.5 focus-visible:outline-none ${
+                        diskTreeMetric() === opt().id
+                          ? "bg-card shadow-2xs"
+                          : "hover:bg-muted"
+                      } ${MOTION_CLASSES.hoverWash}`}
+                    >
+                      <Text
+                        class={`text-xs ${
+                          diskTreeMetric() === opt().id
+                            ? "font-semibold text-foreground"
+                            : "font-medium text-muted-foreground"
+                        }`}
+                      >
+                        {opt().label()}
+                      </Text>
+                    </BaseButton>
+                  )}
+                </Each>
+              </View>
+
+              <Menu
+                align="start"
+                trigger={
+                  <BaseButton
+                    accessibilityLabel={t("diskTree.sortOrderA11y")}
+                    class={`h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2 hover:bg-muted focus-visible:outline-none ${MOTION_CLASSES.hoverWash}`}
+                  >
+                    <Icon name="arrow-up-down" size={12} tone="muted" />
+                    <Text class="text-xs text-foreground">
+                      {t("diskTree.sortPrefix", { label: sortShortLabel(diskTreeSort(), diskTreeMetric()) })}
+                    </Text>
+                    <Icon name="chevron-down" size={11} tone="muted" />
+                  </BaseButton>
+                }
               >
-                <Icon name="arrow-up-down" size={12} tone="muted" />
-                <Text class="text-xs text-foreground">
-                  {t("diskTree.sortPrefix", { label: sortShortLabel(diskTreeSort(), diskTreeMetric()) })}
-                </Text>
-                <Icon name="chevron-down" size={11} tone="muted" />
-              </BaseButton>
-            }
-          >
-            <Each of={SORT_OPTIONS} key={(opt) => opt.id}>
-              {(opt) => (
-                <MenuItem
-                  label={sortMenuLabel(opt().id, diskTreeMetric())}
-                  checked={diskTreeSort() === opt().id}
-                  onSelect={() => setDiskTreeSort(opt().id)}
+                <Each of={SORT_OPTIONS} key={(opt) => opt.id}>
+                  {(opt) => (
+                    <MenuItem
+                      label={sortMenuLabel(opt().id, diskTreeMetric())}
+                      checked={diskTreeSort() === opt().id}
+                      onSelect={() => setDiskTreeSort(opt().id)}
+                    />
+                  )}
+                </Each>
+              </Menu>
+
+              <BaseButton
+                selected={diskTreeShowHidden()}
+                accessibilityLabel={t("diskTree.toggleHiddenA11y")}
+                onPress={() => setDiskTreeShowHidden(!diskTreeShowHidden())}
+                class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
+                  diskTreeShowHidden()
+                    ? "border-primary/40 bg-accent"
+                    : "border-border bg-card hover:bg-muted"
+                } ${MOTION_CLASSES.hoverWash}`}
+              >
+                <Icon
+                  name={diskTreeShowHidden() ? "check" : "eye-off"}
+                  size={12}
+                  tone={diskTreeShowHidden() ? "primary" : "muted"}
                 />
-              )}
-            </Each>
-          </Menu>
+                <Text class="text-xs text-foreground">{t("diskTree.hiddenFiles")}</Text>
+              </BaseButton>
 
-          <BaseButton
-            selected={diskTreeShowHidden()}
-            accessibilityLabel={t("diskTree.toggleHiddenA11y")}
-            onPress={() => setDiskTreeShowHidden(!diskTreeShowHidden())}
-            class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
-              diskTreeShowHidden()
-                ? "border-primary/40 bg-accent"
-                : "border-border bg-card hover:bg-muted"
-            } ${MOTION_CLASSES.hoverWash}`}
-          >
-            <Icon
-              name={diskTreeShowHidden() ? "check" : "eye-off"}
-              size={12}
-              tone={diskTreeShowHidden() ? "primary" : "muted"}
-            />
-            <Text class="text-xs text-foreground">{t("diskTree.hiddenFiles")}</Text>
-          </BaseButton>
-
-          <BaseButton
-            selected={diskTreeApparentSize()}
-            accessibilityLabel={t("diskTree.toggleApparentA11y")}
-            onPress={() => setDiskTreeApparentSize(!diskTreeApparentSize())}
-            class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
-              diskTreeApparentSize()
-                ? "border-primary/40 bg-accent"
-                : "border-border bg-card hover:bg-muted"
-            } ${MOTION_CLASSES.hoverWash}`}
-          >
-            <Icon
-              name={diskTreeApparentSize() ? "check" : "file"}
-              size={12}
-              tone={diskTreeApparentSize() ? "primary" : "muted"}
-            />
-            <Text class="text-xs text-foreground">{t("diskTree.apparentSize")}</Text>
-          </BaseButton>
+              <BaseButton
+                selected={diskTreeApparentSize()}
+                accessibilityLabel={t("diskTree.toggleApparentA11y")}
+                onPress={() => setDiskTreeApparentSize(!diskTreeApparentSize())}
+                class={`h-6 flex-row items-center gap-1.5 rounded-(--radius) border px-2 focus-visible:outline-none ${
+                  diskTreeApparentSize()
+                    ? "border-primary/40 bg-accent"
+                    : "border-border bg-card hover:bg-muted"
+                } ${MOTION_CLASSES.hoverWash}`}
+              >
+                <Icon
+                  name={diskTreeApparentSize() ? "check" : "file"}
+                  size={12}
+                  tone={diskTreeApparentSize() ? "primary" : "muted"}
+                />
+                <Text class="text-xs text-foreground">{t("diskTree.apparentSize")}</Text>
+              </BaseButton>
+            </>
+          </If>
         </View>
 
         <View class="flex-row items-center gap-1.5">
-          <View class="h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2">
-            <Text class="text-xs text-foreground tabular-nums">
-              {t("diskTree.depthValue", { depth: diskTreeDepth() })}
-            </Text>
-            <IconButton
-              icon="chevron-down"
-              size="xs"
-              accessibilityLabel={t("diskTree.decreaseDepthA11y")}
-              tooltip={t("diskTree.decreaseDepth")}
-              disabled={diskTreeDepth() <= 1}
-              onPress={() => setDiskTreeDepth(diskTreeDepth() - 1)}
-            />
-            <IconButton
-              icon="chevron-up"
-              size="xs"
-              accessibilityLabel={t("diskTree.increaseDepthA11y")}
-              tooltip={t("diskTree.increaseDepth")}
-              disabled={diskTreeDepth() >= 3}
-              onPress={() => setDiskTreeDepth(diskTreeDepth() + 1)}
-            />
-          </View>
+          <If when={props.viewMode === "analyzer"}>
+            <View class="h-6 flex-row items-center gap-1 rounded-(--radius) border border-border bg-card px-2">
+              <Text class="text-xs text-foreground tabular-nums">
+                {t("diskTree.depthValue", { depth: diskTreeDepth() })}
+              </Text>
+              <IconButton
+                icon="chevron-down"
+                size="xs"
+                accessibilityLabel={t("diskTree.decreaseDepthA11y")}
+                tooltip={t("diskTree.decreaseDepth")}
+                disabled={diskTreeDepth() <= 1}
+                onPress={() => setDiskTreeDepth(diskTreeDepth() - 1)}
+              />
+              <IconButton
+                icon="chevron-up"
+                size="xs"
+                accessibilityLabel={t("diskTree.increaseDepthA11y")}
+                tooltip={t("diskTree.increaseDepth")}
+                disabled={diskTreeDepth() >= 3}
+                onPress={() => setDiskTreeDepth(diskTreeDepth() + 1)}
+              />
+            </View>
+          </If>
 
           <Menu
             align="end"

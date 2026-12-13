@@ -6,8 +6,10 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Instant, UNIX_EPOCH};
 
-use crate::tree::{DiskArena, classify_category};
-use crate::types::{DiskNodeView, DiskSearchResult, ScanProgress};
+use crate::tree::{
+    DiskArena, NODE_FLAG_CLOUD_PLACEHOLDER, NODE_FLAG_COMPRESSED_OR_SPARSE, classify_category,
+};
+use crate::types::{DiskNodeView, DiskSearchResult, HealthReport, ScanProgress};
 
 const MAX_RETAINED_SCANS: usize = 6;
 const DEFAULT_IDLE_TTL_MS: u64 = 30 * 60 * 1000;
@@ -44,6 +46,7 @@ struct ScannedEntry {
     size: u64,
     category: &'static str,
     modified_secs: u64,
+    flags: u8,
 }
 
 struct WorkQueue {
@@ -60,9 +63,10 @@ enum ScanLifecycle {
     Error(String),
 }
 
-struct ScanJob {
+pub(crate) struct ScanJob {
     id: u32,
     root_path: String,
+    pub(crate) apparent_size: bool,
     started_at: Instant,
     last_accessed_ms: AtomicU64,
     cancel: AtomicBool,
@@ -72,13 +76,24 @@ struct ScanJob {
     skipped_errors: AtomicU64,
     finished_ms: Mutex<Option<f64>>,
     status: Mutex<ScanLifecycle>,
-    arena: Mutex<Option<DiskArena>>,
+    pub(crate) arena: Mutex<Option<DiskArena>>,
 }
 
 impl ScanJob {
-    fn touch(&self) {
+    pub(crate) fn touch(&self) {
         self.last_accessed_ms.store(monotonic_ms(), Ordering::Relaxed);
     }
+}
+
+pub(crate) fn lookup_scan_job(scan_id: u32) -> Result<Arc<ScanJob>, String> {
+    let job = registry()
+        .lock()
+        .map_err(|_| "Scan registry lock poisoned".to_owned())?
+        .get(&scan_id)
+        .cloned()
+        .ok_or_else(|| "Scan session was not found.".to_owned())?;
+    job.touch();
+    Ok(job)
 }
 
 static NEXT_SCAN_ID: AtomicU32 = AtomicU32::new(1);
@@ -180,6 +195,37 @@ fn measure_file_size(path: &Path, meta: &fs::Metadata, apparent_size: bool) -> u
     }
 }
 
+fn file_node_flags(meta: &fs::Metadata) -> u8 {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x0200;
+        const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x0800;
+        const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
+        const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+        const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+        let attrs = meta.file_attributes();
+        let mut flags = 0u8;
+        if (attrs
+            & (FILE_ATTRIBUTE_OFFLINE
+                | FILE_ATTRIBUTE_RECALL_ON_OPEN
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
+            != 0
+        {
+            flags |= NODE_FLAG_CLOUD_PLACEHOLDER;
+        }
+        if (attrs & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED)) != 0 {
+            flags |= NODE_FLAG_COMPRESSED_OR_SPARSE;
+        }
+        flags
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        0
+    }
+}
+
 fn read_directory_entries(
     dir_path: &Path,
     job: &ScanJob,
@@ -224,9 +270,11 @@ fn read_directory_entries(
                 size: 0,
                 category: "folder",
                 modified_secs,
+                flags: 0,
             });
         } else {
             let size = measure_file_size(&child_path, &meta, apparent_size);
+            let flags = file_node_flags(&meta);
             let ext = child_path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -241,6 +289,7 @@ fn read_directory_entries(
                 size,
                 category,
                 modified_secs,
+                flags,
             });
         }
     }
@@ -360,13 +409,14 @@ fn run_scan_worker(
                 {
                     for item in entries {
                         let is_dir = item.path_buf.is_some();
-                        let node_id = arena.add_node(
+                        let node_id = arena.add_node_with_flags(
                             dir_id,
                             &item.name,
                             is_dir,
                             item.size,
                             item.category,
                             item.modified_secs,
+                            item.flags,
                         );
                         if let Some(pb) = item.path_buf {
                             subdirs.push((node_id, pb));
@@ -495,6 +545,8 @@ pub fn prune_idle_scans(max_idle_secs: u64) -> u32 {
     let count = evicted.len() as u32;
     if count > 0 {
         for job in evicted {
+            crate::watch::stop_watch(job.id);
+            crate::dedupe::release_jobs_for_scan(job.id);
             job.cancel.store(true, Ordering::Release);
             if let Ok(mut guard) = job.arena.lock() {
                 *guard = None;
@@ -523,6 +575,7 @@ pub fn start_scan(
     let job = Arc::new(ScanJob {
         id: scan_id,
         root_path: clean_root,
+        apparent_size,
         started_at: Instant::now(),
         last_accessed_ms: AtomicU64::new(monotonic_ms()),
         cancel: AtomicBool::new(false),
@@ -571,6 +624,8 @@ pub fn cancel_scan(scan_id: u32) {
 
 /// Cancels, removes from registry, and frees all memory for a specific scan job.
 pub fn release_scan(scan_id: u32) {
+    crate::watch::stop_watch(scan_id);
+    crate::dedupe::release_jobs_for_scan(scan_id);
     let removed = registry().lock().ok().and_then(|mut map| map.remove(&scan_id));
     if let Some(job) = removed {
         job.cancel.store(true, Ordering::Release);
@@ -584,6 +639,8 @@ pub fn release_scan(scan_id: u32) {
 
 /// Cancels, clears from registry, and frees all active or completed scan jobs.
 pub fn cancel_all() {
+    crate::watch::stop_all();
+    crate::dedupe::cancel_all_dedupe_jobs();
     let jobs: Vec<Arc<ScanJob>> = registry()
         .lock()
         .map(|mut map| map.drain().map(|(_, j)| j).collect())
@@ -729,6 +786,29 @@ pub fn search_files(
         .ok_or_else(|| "Scan results are not ready yet.".to_owned())?;
 
     arena.search_files(&node_path, &query, &category, limit as usize)
+}
+
+/// Runs instantaneous Smart Space Health analysis over a completed scan subtree.
+pub fn analyze_health(
+    scan_id: u32,
+    node_path: String,
+    min_age_days: u32,
+    min_size_bytes: f64,
+) -> Result<HealthReport, String> {
+    let job = lookup_scan_job(scan_id)?;
+    let arena_guard = job
+        .arena
+        .lock()
+        .map_err(|_| "Scan tree lock poisoned".to_owned())?;
+    let arena = arena_guard
+        .as_ref()
+        .ok_or_else(|| "Scan results are not ready yet.".to_owned())?;
+    let min_bytes = if min_size_bytes.is_finite() && min_size_bytes > 0.0 {
+        min_size_bytes as u64
+    } else {
+        0
+    };
+    crate::health::analyze_health(arena, scan_id, &node_path, min_age_days, min_bytes)
 }
 
 /// Removes a deleted file or directory from the cached scan tree without rescanning the disk.

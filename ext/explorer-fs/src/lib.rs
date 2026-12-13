@@ -6,6 +6,7 @@
 mod archive;
 mod delete_job;
 mod folder_size;
+mod hardlink;
 mod ops;
 mod properties;
 mod transfer;
@@ -19,8 +20,9 @@ pub use properties::EntryProperties;
 pub use types::{
     ArchiveJobKind, ArchiveJobProgress, ConflictPolicy, DeleteJobProgress, DirListing,
     ExtractConflictItem, ExtractConflictRule, FileEntry, FileKind, FolderSizeEntry,
-    FolderSizeJobProgress, PathSegment, QuickAccessItem, TransferJobProgress, TransferJobState,
-    TransferKind, TransferPair, TransferPlanItem, TransferResult,
+    FolderSizeJobProgress, HardlinkFailure, HardlinkJobProgress, HardlinkTaskItem, PathSegment,
+    QuickAccessItem, TransferJobProgress, TransferJobState, TransferKind, TransferPair,
+    TransferPlanItem, TransferResult,
 };
 
 /// Exports the `explorer-fs` native module to TSX.
@@ -566,6 +568,29 @@ impl FileSystem {
     /// Stops all active directory watchers and releases their OS handles.
     pub fn stop_all_watchers() {
         watch::stop_all_watchers();
+    }
+
+    /// Starts an asynchronous safe NTFS hardlink deduplication job with TOCTOU verification and rollback.
+    pub fn start_hardlink_dedupe_job(
+        items: Vec<HardlinkTaskItem>,
+        cloud_roots: Vec<String>,
+    ) -> u32 {
+        hardlink::start_hardlink_dedupe_job(items, cloud_roots)
+    }
+
+    /// Returns live or final progress for a hardlink deduplication job (or `null` if released).
+    pub fn poll_hardlink_dedupe_job(job_id: u32) -> Option<HardlinkJobProgress> {
+        hardlink::poll_hardlink_dedupe_job(job_id)
+    }
+
+    /// Requests cancellation of an active hardlink deduplication job.
+    pub fn cancel_hardlink_dedupe_job(job_id: u32) {
+        hardlink::cancel_hardlink_dedupe_job(job_id);
+    }
+
+    /// Cancels if still running and releases memory held by a hardlink deduplication job.
+    pub fn release_hardlink_dedupe_job(job_id: u32) {
+        hardlink::release_hardlink_dedupe_job(job_id);
     }
 }
 
@@ -2252,5 +2277,141 @@ mod tests {
                 item.path
             );
         }
+    }
+
+    #[test]
+    fn hardlink_dedupe_replaces_safely_verifies_toctou_and_enforces_boundaries() {
+        let root = make_temp_dir("hardlink_dedupe");
+        let dir_a = root.join("master_dir");
+        let dir_b = root.join("dup_dir");
+        let git_dir = root.join(".git");
+        let cloud_dir = root.join("OneDriveMock");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+        fs::create_dir_all(&git_dir).unwrap();
+        fs::create_dir_all(&cloud_dir).unwrap();
+
+        let payload = vec![0x5Au8; 64 * 1024];
+        let expected_hash = blake3::hash(&payload).to_hex().to_string();
+
+        let master = dir_a.join("video.bin");
+        let dup_ok = dir_b.join("video_copy.bin");
+        let dup_ro = dir_b.join("video_readonly.bin");
+        let dup_tampered = dir_b.join("video_tampered.bin");
+        let dup_git = git_dir.join("object.bin");
+        let dup_cloud = cloud_dir.join("cloud_copy.bin");
+
+        fs::write(&master, &payload).unwrap();
+        fs::write(&dup_ok, &payload).unwrap();
+        fs::write(&dup_ro, &payload).unwrap();
+        let mut ro_perms = fs::metadata(&dup_ro).unwrap().permissions();
+        ro_perms.set_readonly(true);
+        fs::set_permissions(&dup_ro, ro_perms).unwrap();
+
+        let mut tampered = payload.clone();
+        tampered[1234] = 0xFF;
+        fs::write(&dup_tampered, &tampered).unwrap();
+        fs::write(&dup_git, &payload).unwrap();
+        fs::write(&dup_cloud, &payload).unwrap();
+
+        let tasks = vec![
+            HardlinkTaskItem {
+                master_path: master.to_string_lossy().into_owned(),
+                target_path: dup_ok.to_string_lossy().into_owned(),
+                expected_size: payload.len() as f64,
+                expected_hash: expected_hash.clone(),
+            },
+            HardlinkTaskItem {
+                master_path: master.to_string_lossy().into_owned(),
+                target_path: dup_ro.to_string_lossy().into_owned(),
+                expected_size: payload.len() as f64,
+                expected_hash: expected_hash.clone(),
+            },
+            HardlinkTaskItem {
+                master_path: master.to_string_lossy().into_owned(),
+                target_path: dup_tampered.to_string_lossy().into_owned(),
+                expected_size: payload.len() as f64,
+                expected_hash: expected_hash.clone(),
+            },
+            HardlinkTaskItem {
+                master_path: master.to_string_lossy().into_owned(),
+                target_path: dup_git.to_string_lossy().into_owned(),
+                expected_size: payload.len() as f64,
+                expected_hash: expected_hash.clone(),
+            },
+            HardlinkTaskItem {
+                master_path: master.to_string_lossy().into_owned(),
+                target_path: dup_cloud.to_string_lossy().into_owned(),
+                expected_size: payload.len() as f64,
+                expected_hash: expected_hash.clone(),
+            },
+        ];
+
+        let job_id = FileSystem::start_hardlink_dedupe_job(
+            tasks,
+            vec![cloud_dir.to_string_lossy().into_owned()],
+        );
+        let mut final_snap = None;
+        for _ in 0..300 {
+            let snap = FileSystem::poll_hardlink_dedupe_job(job_id).unwrap();
+            if snap.state != TransferJobState::Running {
+                final_snap = Some(snap);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        FileSystem::release_hardlink_dedupe_job(job_id);
+
+        let snap = final_snap.expect("hardlink job should finish");
+        assert_eq!(snap.state, TransferJobState::Done);
+        assert_eq!(snap.linked_count, 2);
+        assert_eq!(snap.reclaimed_bytes, (payload.len() * 2) as f64);
+        assert_eq!(snap.failures.len(), 3);
+
+        // Verify master, dup_ok, and dup_ro all share the exact same physical inode (link_count == 3)
+        let id_master = hardlink::file_identity_for_test(&master).unwrap();
+        let id_ok = hardlink::file_identity_for_test(&dup_ok).unwrap();
+        let id_ro = hardlink::file_identity_for_test(&dup_ro).unwrap();
+        assert_eq!(id_master.0, id_ok.0);
+        assert_eq!(id_master.1, id_ok.1);
+        assert_eq!(id_master.1, id_ro.1);
+        assert_eq!(id_master.2, 3);
+        assert_eq!(fs::read(&dup_ok).unwrap(), payload);
+
+        // Verify tampered file was NOT modified or deleted
+        assert_eq!(fs::read(&dup_tampered).unwrap(), tampered);
+
+        // Verify zero leftover temp files in dup_dir
+        for entry in fs::read_dir(&dir_b).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            assert!(!name.starts_with(".velofiles_hl_"), "leaked temp file: {name}");
+        }
+
+        // Re-running on an already-linked pair must be an idempotent no-op
+        let job2 = FileSystem::start_hardlink_dedupe_job(
+            vec![HardlinkTaskItem {
+                master_path: master.to_string_lossy().into_owned(),
+                target_path: dup_ok.to_string_lossy().into_owned(),
+                expected_size: payload.len() as f64,
+                expected_hash,
+            }],
+            vec![],
+        );
+        let mut snap2 = None;
+        for _ in 0..200 {
+            let s = FileSystem::poll_hardlink_dedupe_job(job2).unwrap();
+            if s.state != TransferJobState::Running {
+                snap2 = Some(s);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        FileSystem::release_hardlink_dedupe_job(job2);
+        let snap2 = snap2.unwrap();
+        assert_eq!(snap2.linked_count, 0);
+        assert_eq!(snap2.skipped_already_linked, 1);
+        assert_eq!(snap2.failures.len(), 0);
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

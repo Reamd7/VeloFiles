@@ -78,6 +78,134 @@ export interface EnrichedTreemapItem extends TreemapItem {
   topPath: string;
 }
 
+export type DedupeSelectPolicy = "keepOldest" | "keepNewest" | "keepShortest" | "keepLongest";
+
+export const DEDUPE_MIN_SIZE_OPTIONS: readonly { bytes: number; label: string }[] = [
+  { bytes: 1024, label: "1 KB" },
+  { bytes: 64 * 1024, label: "64 KB" },
+  { bytes: 1024 * 1024, label: "1 MB" },
+  { bytes: 10 * 1024 * 1024, label: "10 MB" },
+  { bytes: 100 * 1024 * 1024, label: "100 MB" },
+];
+
+export const HEALTH_AGE_OPTIONS: readonly { days: number; label: () => string }[] = [
+  { days: 7, label: () => t("diskTree.health.age7d") },
+  { days: 30, label: () => t("diskTree.health.age30d") },
+  { days: 90, label: () => t("diskTree.health.age90d") },
+];
+
+export function dedupeMinSizeLabel(bytes: number): string {
+  const found = DEDUPE_MIN_SIZE_OPTIONS.find((o) => o.bytes === bytes);
+  if (found) return found.label;
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+export function dedupeIneligibleReasonText(reason: string): string {
+  switch (reason) {
+    case "cross_volume":
+      return t("diskTree.dedupe.reasonCrossVolume");
+    case "non_ntfs":
+      return t("diskTree.dedupe.reasonNonNtfs");
+    case "cloud_sync":
+      return t("diskTree.dedupe.reasonCloudSync");
+    case "protected_path":
+      return t("diskTree.dedupe.reasonProtectedPath");
+    case "vcs_internal":
+      return t("diskTree.dedupe.reasonVcsInternal");
+    case "encrypted_or_system":
+      return t("diskTree.dedupe.reasonEncrypted");
+    case "link_limit":
+      return t("diskTree.dedupe.reasonLinkLimit");
+    default:
+      return reason;
+  }
+}
+
+export function healthCategoryLabel(category: string): string {
+  switch (category) {
+    case "dev_cache":
+      return t("diskTree.health.catDevCache");
+    case "old_installer":
+      return t("diskTree.health.catOldInstaller");
+    case "extracted_archive":
+      return t("diskTree.health.catExtractedArchive");
+    case "temp_logs":
+      return t("diskTree.health.catTempLogs");
+    default:
+      return t("diskTree.health.catAll");
+  }
+}
+
+export function healthCategoryIcon(category: string): IconName {
+  switch (category) {
+    case "dev_cache":
+      return "file-code";
+    case "old_installer":
+      return "file-terminal";
+    case "extracted_archive":
+      return "file-archive";
+    case "temp_logs":
+      return "file-text";
+    default:
+      return "shield";
+  }
+}
+
+export function healthRuleLabel(ruleId: string): string {
+  switch (ruleId) {
+    case "rust_target":
+      return t("diskTree.health.ruleRustTarget");
+    case "maven_target":
+      return t("diskTree.health.ruleMavenTarget");
+    case "node_modules":
+      return t("diskTree.health.ruleNodeModules");
+    case "frontend_cache":
+      return t("diskTree.health.ruleFrontendCache");
+    case "build_output":
+      return t("diskTree.health.ruleBuildOutput");
+    case "python_cache":
+      return t("diskTree.health.rulePythonCache");
+    case "python_venv":
+      return t("diskTree.health.rulePythonVenv");
+    case "gradle_cache":
+      return t("diskTree.health.ruleGradleCache");
+    case "cocoapods":
+      return t("diskTree.health.ruleCocoapods");
+    case "xcode_derived":
+      return t("diskTree.health.ruleXcodeDerived");
+    case "dotnet_build":
+      return t("diskTree.health.ruleDotnetBuild");
+    case "vs_cache":
+      return t("diskTree.health.ruleVsCache");
+    case "cmake_build":
+      return t("diskTree.health.ruleCmakeBuild");
+    case "old_installer_pkg":
+      return t("diskTree.health.ruleOldInstallerPkg");
+    case "old_installer_exe":
+      return t("diskTree.health.ruleOldInstallerExe");
+    case "old_iso_image":
+      return t("diskTree.health.ruleOldIsoImage");
+    case "extracted_archive":
+      return t("diskTree.health.ruleExtractedArchive");
+    case "crash_dump":
+      return t("diskTree.health.ruleCrashDump");
+    case "temp_file":
+      return t("diskTree.health.ruleTempFile");
+    case "large_log":
+      return t("diskTree.health.ruleLargeLog");
+    case "stale_backup":
+      return t("diskTree.health.ruleStaleBackup");
+    default:
+      return ruleId;
+  }
+}
+
+export function isEditableCategory(category: string): boolean {
+  return category === "code" || category === "document";
+}
+
 export function itemIcon(isDir: boolean, category: string): IconName {
   if (isDir) return "folder";
   switch (category) {

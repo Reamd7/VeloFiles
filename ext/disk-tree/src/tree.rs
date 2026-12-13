@@ -168,6 +168,10 @@ fn segment_matches(a: &str, b: &str) -> bool {
     }
 }
 
+/// Zero-overhead per-node metadata flags packed into `ArenaNode`'s alignment padding.
+pub const NODE_FLAG_CLOUD_PLACEHOLDER: u8 = 1 << 0;
+pub const NODE_FLAG_COMPRESSED_OR_SPARSE: u8 = 1 << 1;
+
 #[derive(Clone)]
 pub struct ArenaNode {
     pub parent: u32,
@@ -177,8 +181,11 @@ pub struct ArenaNode {
     pub size: u64,
     pub modified_secs: u64,
     pub cat_idx: u8,
+    pub flags: u8,
     pub removed: bool,
 }
+
+const _: () = assert!(std::mem::size_of::<ArenaNode>() == 40);
 
 #[derive(Clone)]
 struct DirMeta {
@@ -249,6 +256,7 @@ impl DiskArena {
             size: 0,
             modified_secs: 0,
             cat_idx: FOLDER_CAT_IDX,
+            flags: 0,
             removed: false,
         };
         Self {
@@ -261,7 +269,12 @@ impl DiskArena {
     }
 
     #[inline]
-    fn node_name(&self, id: usize) -> &str {
+    pub(crate) fn node(&self, id: usize) -> &ArenaNode {
+        &self.nodes[id]
+    }
+
+    #[inline]
+    pub(crate) fn node_name(&self, id: usize) -> &str {
         let n = &self.nodes[id];
         let start = n.name_off as usize;
         let end = start + n.name_len as usize;
@@ -269,12 +282,12 @@ impl DiskArena {
     }
 
     #[inline]
-    fn node_is_dir(&self, id: usize) -> bool {
+    pub(crate) fn node_is_dir(&self, id: usize) -> bool {
         self.nodes[id].dir_idx != u32::MAX
     }
 
     #[inline]
-    fn node_category(&self, id: usize) -> &'static str {
+    pub(crate) fn node_category(&self, id: usize) -> &'static str {
         let idx = self.nodes[id].cat_idx;
         if idx == FOLDER_CAT_IDX {
             "folder"
@@ -284,12 +297,22 @@ impl DiskArena {
     }
 
     #[inline]
-    fn node_file_count(&self, id: usize) -> u64 {
+    pub(crate) fn node_file_count(&self, id: usize) -> u64 {
         let d = self.nodes[id].dir_idx;
         if d == u32::MAX {
             if self.nodes[id].removed { 0 } else { 1 }
         } else {
             self.dirs[d as usize].file_count
+        }
+    }
+
+    #[inline]
+    pub(crate) fn node_children(&self, id: usize) -> &[u32] {
+        let d = self.nodes[id].dir_idx;
+        if d == u32::MAX {
+            &[]
+        } else {
+            self.dir_children(d as usize)
         }
     }
 
@@ -405,6 +428,7 @@ impl DiskArena {
         Some(cur)
     }
 
+    #[cfg(test)]
     pub fn add_node(
         &mut self,
         parent_id: usize,
@@ -413,6 +437,20 @@ impl DiskArena {
         own_size: u64,
         category: &'static str,
         modified_secs: u64,
+    ) -> usize {
+        self.add_node_with_flags(parent_id, name, is_dir, own_size, category, modified_secs, 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_node_with_flags(
+        &mut self,
+        parent_id: usize,
+        name: &str,
+        is_dir: bool,
+        own_size: u64,
+        category: &'static str,
+        modified_secs: u64,
+        flags: u8,
     ) -> usize {
         let id = self.nodes.len();
         let name_off = u32::try_from(self.names.len()).unwrap_or(u32::MAX);
@@ -435,6 +473,7 @@ impl DiskArena {
             size,
             modified_secs,
             cat_idx,
+            flags,
             removed: false,
         });
 
